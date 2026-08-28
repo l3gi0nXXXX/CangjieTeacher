@@ -29,6 +29,7 @@ public class TeacherCliOptions {
     public var extractor = "codex"
     public var sourceManifest = ""
     public var failurePath = ""
+    public var classificationPath = ""
     public var expectedHash = ""
     public var baseContextManifest = ""
     public var baseContextRoot = ""
@@ -64,6 +65,7 @@ public class TeacherCliOptions {
     public var authority = ""
     public var gapDescription = ""
     public var frozenKnowledgeReference = ""
+    public var knowledgeInput = ""
     public init() {}
 }
 
@@ -103,6 +105,7 @@ public func parseTeacherCliOptions(args: Array<String>): TeacherCliOptions {
             case "--extractor" => out.extractor = value
             case "--source-manifest" => out.sourceManifest = value
             case "--failure" => out.failurePath = value
+            case "--classification" => out.classificationPath = value
             case "--expected-hash" => out.expectedHash = value
             case "--base-context-manifest" => out.baseContextManifest = value
             case "--base-context-root" => out.baseContextRoot = value
@@ -137,6 +140,7 @@ public func parseTeacherCliOptions(args: Array<String>): TeacherCliOptions {
             case "--authority" => out.authority = value
             case "--gap-description" => out.gapDescription = value
             case "--frozen-knowledge-reference" => out.frozenKnowledgeReference = value
+            case "--knowledge-input" => out.knowledgeInput = value
             case _ => throw IllegalArgumentException("unknown_cli_option")
         }
         i += 2
@@ -673,6 +677,52 @@ private func runTeacherFailureAssetsCommand(options: TeacherCliOptions): Int64 {
     runTeacherRealFailureAssetsBuild(options)
 }
 
+public func runTeacherFailureKnowledgeBuild(options: TeacherCliOptions,
+    atomExecutor!: TeacherCommandExecutor = NativeTeacherCommandExecutor()): Int64 {
+    if (options.allowedRoot.isEmpty() || options.failurePath.isEmpty() ||
+        options.classificationPath.isEmpty() || options.expectedHash.isEmpty() ||
+        options.authority.isEmpty() || options.knowledgeInput.isEmpty() ||
+        options.sourceRoot.isEmpty() || options.protectedRoot.isEmpty() ||
+        options.adapterWorkspace.isEmpty() || options.outputRoot.isEmpty() ||
+        options.runId.isEmpty()) {
+        throw IllegalArgumentException("missing_required_cli_option")
+    }
+    let failureRaw=teacherReadUtf8File(teacherResolveArtifactInput(options.allowedRoot,
+        options.failurePath)).trimAscii()
+    let failure=parseTeacherCompletionFailureInput(failureRaw)
+    if (failure.evidenceHash != options.expectedHash || failure.runId != options.runId ||
+        failureRaw != renderTeacherCompletionFailureInput(failure)) {
+        throw IllegalArgumentException("failure_classification_binding_mismatch")
+    }
+    let classificationRaw=teacherReadUtf8File(teacherResolveArtifactInput(options.allowedRoot,
+        options.classificationPath)).trimAscii()
+    let classification=parseTeacherFailureAssetClassification(classificationRaw)
+    if (!classification.knowledgeEligible || classification.failureEvidenceHash != failure.evidenceHash ||
+        classificationRaw != renderTeacherFailureAssetClassification(classification)) {
+        throw IllegalArgumentException("failure_classification_binding_mismatch")
+    }
+    let input=parseTeacherFailureKnowledgeAtomInput(teacherReadUtf8File(
+        teacherResolveArtifactInput(options.allowedRoot,options.knowledgeInput)).trimAscii())
+    let authority=teacherReadUtf8File(teacherResolveArtifactInput(options.allowedRoot,
+        options.authority)).trimAscii()
+    let closure=loadTeacherContextSourceClosure(options.allowedRoot,options.sourceRoot,
+        options.protectedRoot)
+    if (closure.manifest.sourceKind != "completion_failures" ||
+        !closure.manifest.sourceHashes.contains("sha256:${failure.evidenceHash}")) {
+        throw IllegalArgumentException("failure_classification_binding_mismatch")
+    }
+    let workspace=teacherCliCreateAdapterWorkspace(options,"knowledge-bridge-${options.runId}")
+    let result=buildTeacherKnowledgeCandidateFromFailureAsset(failure,classification,input,
+        authority,workspace,protectedArtifacts:closure.protectedArtifacts,executor:atomExecutor,
+        timeoutMillis:options.timeoutMillis)
+    if (!result.ok) { throw IllegalArgumentException(result.diagnostic) }
+    _=exportTeacherFailureKnowledgeCandidate(result,options.allowedRoot,options.outputRoot)
+    if (options.json) {
+        println("{\"ok\":true,\"artifactHash\":\"sha256:${teacherStableHash(result.manifest)}\"}")
+    } else { println("failure knowledge build complete") }
+    0
+}
+
 private func runTeacherCandidateCombine(options: TeacherCliOptions): Int64 {
     if (options.sourceExports.size < 2 || options.allowedRoot.isEmpty() ||
         options.sourceRoot.isEmpty() || options.protectedRoot.isEmpty() ||
@@ -866,6 +916,7 @@ public func cangjieTeacherCliMain(args: Array<String>): Int64 {
         if (options.command == "context-seed-build") { return runTeacherContextSeedBuild(options) }
         if (options.command == "candidate-combine") { return runTeacherCandidateCombine(options) }
         if (options.command == "failure-assets-approve") { return runTeacherFailureAssetsApprove(options) }
+        if (options.command == "failure-knowledge-build") { return runTeacherFailureKnowledgeBuild(options) }
         if (options.command == "failure-assets-build" || options.command == "failure-assets-reexport") {
             return runTeacherFailureAssetsCommand(options)
         }
@@ -878,5 +929,5 @@ public func cangjieTeacherCliMain(args: Array<String>): Int64 {
 }
 
 private func teacherCliUsage(): String {
-    "usage: cangjie_teacher <manifest-check|hash-directory|run|candidate-build|candidate-reexport|context-seed-build|candidate-combine|failure-assets-build|failure-assets-reexport|failure-assets-approve> [options]"
+    "usage: cangjie_teacher <manifest-check|hash-directory|run|candidate-build|candidate-reexport|context-seed-build|candidate-combine|failure-knowledge-build|failure-assets-build|failure-assets-reexport|failure-assets-approve> [options]"
 }

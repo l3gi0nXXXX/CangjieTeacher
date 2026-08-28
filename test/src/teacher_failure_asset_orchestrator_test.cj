@@ -17,6 +17,34 @@ private class S2AtomExecutor <: TeacherCommandExecutor {
     }
 }
 
+private class S2FailureKnowledgeBridgeExecutor <: TeacherCommandExecutor {
+    public var calls: Int64 = 0
+    public var acceptNegative = false
+    public func execute(spec: TeacherCommandSpec): TeacherProcessResult {
+        calls += 1
+        if (spec.cwd.contains("/negative") && !spec.args.isEmpty() && spec.args[0] == "build" &&
+            !acceptNegative) { TeacherProcessResult(1, "no matching function for operator '()'") }
+        else { TeacherProcessResult(0, "synthetic non-HumanEval command passed") }
+    }
+}
+
+private func s2FailureKnowledgeInput(): TeacherFailureKnowledgeAtomInput {
+    TeacherFailureKnowledgeAtomInput("standard_library", "arraylist-size-property",
+        "ArrayList exposes .size as a property; do not call .size(). 中文😀",
+        "Read values.size after constructing an ArrayList.",
+        "https://docs.cangjie-lang.cn/docs/1.0.0/libs/std/collection/collection_package_api/collection_package_classes.html",
+        "cangjie-1.0.0", "g-arraylist-size-property",
+        "main() { let values = [1, 2]; let size = values.size; println(size) }",
+        "main() { let values = [1, 2]; let size = values.size(); println(size) }",
+        "main() { let values = [\"中文😀\"]; let size = values.size; println(size) }",
+        "no matching function for operator '()'", "none", "none", "none")
+}
+
+private func s2FailureKnowledgeSharedClassification(): TeacherFailureAssetClassification {
+    let internal=s2InternalClassification("knowledge_gap",true,false,false,"missing_versioned_fact")
+    reconcileTeacherFailureAssetClassifications(internal,internal)
+}
+
 private class S2RecordingKnowledgeAdapter <: TeacherFailureKnowledgeAdapter {
     public var observedMissingKnowledge = ""
     private let delegate: TeacherFailureKnowledgeAdapter
@@ -266,6 +294,197 @@ private func s2ResealGoldenCandidateOuter(root: String, skillCandidateHash: Stri
 
 @Test
 public class TeacherFailureAssetOrchestratorTest {
+    // S2-UT-01: typed failure input is canonical and deterministic; it has no caller hash/pass fields.
+    @TestCase public func failureKnowledgeBridgeParsesAndRendersDeterministically(): Unit {
+        let value=s2FailureKnowledgeInput()
+        let first=renderTeacherFailureKnowledgeAtomInput(value)
+        let second=renderTeacherFailureKnowledgeAtomInput(
+            parseTeacherFailureKnowledgeAtomInputBytes(first.toArray()))
+        @Expect(first,second)
+        @Expect(first.contains("candidateHash"),false)
+        @Expect(first.contains("passed"),false)
+        @Expect(first.contains("ckb-benchmark-gap-v1"),false)
+    }
+
+    // S2-BND-01: Unicode is preserved, byte ceilings are exact, and invalid UTF-8 fails closed.
+    @TestCase public func failureKnowledgeBridgePreservesUnicodeAndRejectsEncodingOrBudgetDrift(): Unit {
+        let rendered=renderTeacherFailureKnowledgeAtomInput(s2FailureKnowledgeInput())
+        @Expect(parseTeacherFailureKnowledgeAtomInput(rendered).explanation.contains("中文😀"),true)
+        var encoding=""
+        try { _=parseTeacherFailureKnowledgeAtomInputBytes([UInt8(0xff),UInt8(0xfe)]) }
+        catch (e: Exception) { encoding=e.message }
+        @Expect(encoding,"invalid_response_encoding")
+        let maximum=TeacherFailureKnowledgeAtomInput("standard_library","arraylist-size-property",
+            String(Array<Rune>(8192,repeat:r'x')),"Read values.size.",
+            s2FailureKnowledgeInput().citation,"cangjie-1.0.0","g-arraylist-size-property",
+            s2FailureKnowledgeInput().positiveSource,s2FailureKnowledgeInput().negativeSource,
+            s2FailureKnowledgeInput().boundarySource,s2FailureKnowledgeInput().negativeDiagnostic,
+            "none","none","none")
+        @Expect(renderTeacherFailureKnowledgeAtomInput(maximum).isEmpty(),false)
+        let oversized=TeacherFailureKnowledgeAtomInput("standard_library","arraylist-size-property",
+            String(Array<Rune>(8193,repeat:r'x')),"Read values.size.",
+            s2FailureKnowledgeInput().citation,"cangjie-1.0.0","g-arraylist-size-property",
+            s2FailureKnowledgeInput().positiveSource,
+            s2FailureKnowledgeInput().negativeSource,s2FailureKnowledgeInput().boundarySource,
+            s2FailureKnowledgeInput().negativeDiagnostic,"none","none","none")
+        var budget=""
+        try { _=renderTeacherFailureKnowledgeAtomInput(oversized) }
+        catch (e: Exception) { budget=e.message }
+        @Expect(budget,"failure_knowledge_input_invalid")
+    }
+
+    // S2-POS-01: failure/classification mapping reaches the established three-category executor
+    // and produces deterministic execution-bound candidate plus CKB export shapes.
+    @TestCase public func failureKnowledgeBridgeExecutesAndExportsCanonicalCandidate(): Unit {
+        let failure=parseTeacherCompletionFailureInput(teacherReadUtf8File(
+            "fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
+        let executor=S2FailureKnowledgeBridgeExecutor()
+        let root="/tmp/teacher-failure-knowledge-positive-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/workspace"),recursive:true)
+            let first=buildTeacherKnowledgeCandidateFromFailureAsset(failure,
+                s2FailureKnowledgeSharedClassification(),s2FailureKnowledgeInput(),
+                "The public compiler contract names '.size' as a collection property.",
+                "${root}/workspace",executor:executor)
+            @Expect(first.ok,true);@Expect(first.diagnostic,"ok");@Expect(executor.calls,Int64(8))
+            @Expect(first.atomBundle.contains("\"execution\":{\"total\":3,\"passed\":3"),true)
+            @Expect(first.ckbJsonl.contains("\"schemaVersion\":\"ckb-benchmark-gap-v1\""),true)
+            @Expect(first.ckbJsonl.contains("\"knowledgeGapConfirmations\":2"),true)
+            @Expect(first.candidate.contains("CJ-HUMANEVAL-"),false)
+            @Expect(canonicalizeTeacherCkbKnowledgeAtomBundle(first.atomBundle.toArray())[1],"ok")
+            _=exportTeacherFailureKnowledgeCandidate(first,root,"${root}/knowledge-export")
+            @Expect(teacherReadUtf8File("${root}/knowledge-export/atom-tests.jsonl").trimAscii(),
+                first.atomBundle)
+            @Expect(teacherReadUtf8File("${root}/knowledge-export/candidate-knowledge/ckb-benchmark-gap.jsonl").trimAscii(),
+                first.ckbJsonl)
+        } finally { try { remove(Path(root),recursive:true) } catch (_: Exception) {} }
+    }
+
+    // S2-POS-01/S2-NEG-01 CLI: the production command owns path resolution, execution and
+    // atomic publication; symlinked inputs and binding drift leave no candidate directory.
+    @TestCase public func failureKnowledgeBridgeCliPublishesOnlyAfterBoundExecution(): Unit {
+        let failure=parseTeacherCompletionFailureInput(teacherReadUtf8File(
+            "fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
+        let root="/tmp/teacher-failure-knowledge-cli-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/source/sources"),recursive:true)
+            Directory.create(Path("${root}/protected"),recursive:true)
+            Directory.create(Path("${root}/adapter-workspace"),recursive:true)
+            _=teacherAtomicWrite("${root}/failure.json",renderTeacherCompletionFailureInput(failure)+"\n")
+            _=teacherAtomicWrite("${root}/classification.json",
+                renderTeacherFailureAssetClassification(s2FailureKnowledgeSharedClassification())+"\n")
+            _=teacherAtomicWrite("${root}/knowledge-input.json",
+                renderTeacherFailureKnowledgeAtomInput(s2FailureKnowledgeInput())+"\n")
+            _=teacherAtomicWrite("${root}/authority.txt",
+                "The public compiler contract names '.size' as a collection property.\n")
+            let source=buildTeacherContextSourceManifest("completion_failures",
+                ["sha256:${failure.evidenceHash}"])
+            _=teacherAtomicWrite("${root}/source/source-manifest.json",
+                renderTeacherContextSourceManifest(source)+"\n")
+            _=teacherAtomicWrite("${root}/source/sources/failure.json",
+                renderTeacherCompletionFailureInput(failure)+"\n")
+            _=teacherAtomicWrite("${root}/protected/failure.json",
+                renderTeacherCompletionFailureInput(failure)+"\n")
+            let options=TeacherCliOptions();options.command="failure-knowledge-build"
+            options.allowedRoot=root;options.failurePath="${root}/failure.json"
+            options.classificationPath="${root}/classification.json"
+            options.expectedHash=failure.evidenceHash;options.authority="${root}/authority.txt"
+            options.knowledgeInput="${root}/knowledge-input.json";options.sourceRoot="${root}/source"
+            options.protectedRoot="${root}/protected";options.adapterWorkspace="${root}/adapter-workspace"
+            options.outputRoot="${root}/cli-output";options.runId=failure.runId
+            let executor=S2FailureKnowledgeBridgeExecutor()
+            @Expect(runTeacherFailureKnowledgeBuild(options,atomExecutor:executor),Int64(0))
+            @Expect(executor.calls,Int64(8));@Expect(exists(Path("${root}/cli-output/bridge-manifest.json")),true)
+            let drift=TeacherCliOptions();drift.command="failure-knowledge-build"
+            drift.allowedRoot=root;drift.failurePath=options.failurePath
+            drift.classificationPath=options.classificationPath
+            drift.expectedHash=String(Array<Rune>(64,repeat:r'0'));drift.authority=options.authority
+            drift.knowledgeInput=options.knowledgeInput;drift.sourceRoot=options.sourceRoot
+            drift.protectedRoot=options.protectedRoot;drift.adapterWorkspace=options.adapterWorkspace
+            drift.outputRoot="${root}/drift-output";drift.runId=failure.runId
+            var driftDiagnostic=""
+            try { _=runTeacherFailureKnowledgeBuild(drift,atomExecutor:S2FailureKnowledgeBridgeExecutor()) }
+            catch (e: Exception) { driftDiagnostic=e.message }
+            @Expect(driftDiagnostic,"failure_classification_binding_mismatch")
+            @Expect(exists(Path("${root}/drift-output")),false)
+            SymbolicLink.create(Path("${root}/authority-link.txt"),to:Path("${root}/authority.txt"))
+            let symlinked=TeacherCliOptions();symlinked.command="failure-knowledge-build"
+            symlinked.allowedRoot=root;symlinked.failurePath=options.failurePath
+            symlinked.classificationPath=options.classificationPath;symlinked.expectedHash=failure.evidenceHash
+            symlinked.authority="${root}/authority-link.txt";symlinked.knowledgeInput=options.knowledgeInput
+            symlinked.sourceRoot=options.sourceRoot;symlinked.protectedRoot=options.protectedRoot
+            symlinked.adapterWorkspace=options.adapterWorkspace;symlinked.outputRoot="${root}/symlink-output"
+            symlinked.runId=failure.runId
+            var symlinkDiagnostic=""
+            try { _=runTeacherFailureKnowledgeBuild(symlinked,atomExecutor:S2FailureKnowledgeBridgeExecutor()) }
+            catch (e: Exception) { symlinkDiagnostic=e.message }
+            @Expect(symlinkDiagnostic,"artifact_input_invalid")
+            @Expect(exists(Path("${root}/symlink-output")),false)
+        } finally { try { remove(Path(root),recursive:true) } catch (_: Exception) {} }
+    }
+
+    // S2-NEG-01: binding, eligibility, protected content and executor-result drift all publish nothing.
+    @TestCase public func failureKnowledgeBridgeRejectsMismatchesAndPublishesNothing(): Unit {
+        let failure=parseTeacherCompletionFailureInput(teacherReadUtf8File(
+            "fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
+        let root="/tmp/teacher-failure-knowledge-negative-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/workspace"),recursive:true)
+            let mismatched=sealTeacherFailureAssetClassification(TeacherFailureAssetClassification(
+                "ckb-completion-failure-classification-v2",String(Array<Rune>(64,repeat:r'a')),
+                "knowledge_gap",true,false,false,"missing_versioned_fact",""))
+            let mismatch=buildTeacherKnowledgeCandidateFromFailureAsset(failure,mismatched,
+                s2FailureKnowledgeInput(),"The public contract names '.size'.","${root}/workspace")
+            @Expect(mismatch.ok,false);@Expect(mismatch.diagnostic,"failure_knowledge_adapter_invalid")
+            let ineligible=sealTeacherFailureAssetClassification(TeacherFailureAssetClassification(
+                "ckb-completion-failure-classification-v2",failure.evidenceHash,"none",false,false,false,
+                "no_reusable_gap",""))
+            @Expect(buildTeacherKnowledgeCandidateFromFailureAsset(failure,ineligible,
+                s2FailureKnowledgeInput(),"The public contract names '.size'.","${root}/workspace").ok,false)
+            for (marker in ["hidden_test output","CJ-HUMANEVAL-007","reference solution"]) {
+                let protectedRaw=renderTeacherFailureKnowledgeAtomInput(s2FailureKnowledgeInput()).replace(
+                    "arraylist-size-property",marker)
+                var protectedDiagnostic=""
+                try { _=parseTeacherFailureKnowledgeAtomInput(protectedRaw) }
+                catch (e: Exception) { protectedDiagnostic=e.message }
+                @Expect(protectedDiagnostic,"failure_knowledge_input_invalid")
+            }
+            let classification=s2FailureKnowledgeSharedClassification()
+            var classificationDrift=""
+            try { _=parseTeacherFailureAssetClassification(
+                renderTeacherFailureAssetClassification(classification).replace(
+                    classification.classificationEvidenceHash,String(Array<Rune>(64,repeat:r'0')))) }
+            catch (e: Exception) { classificationDrift=e.message }
+            @Expect(classificationDrift,"classification_evidence_hash_mismatch")
+            var malformed=""
+            try { _=parseTeacherFailureKnowledgeAtomInput("{bad") }
+            catch (e: Exception) { malformed=e.message }
+            @Expect(malformed,"malformed_json")
+            let driftExecutor=S2FailureKnowledgeBridgeExecutor();driftExecutor.acceptNegative=true
+            let drift=buildTeacherKnowledgeCandidateFromFailureAsset(failure,
+                s2FailureKnowledgeSharedClassification(),s2FailureKnowledgeInput(),
+                "The public contract names '.size'.","${root}/workspace-drift",executor:driftExecutor)
+            @Expect(drift.ok,false);@Expect(drift.diagnostic,"atom_test_failed")
+            @Expect(exists(Path("${root}/knowledge-export")),false)
+            let valid=buildTeacherKnowledgeCandidateFromFailureAsset(failure,
+                s2FailureKnowledgeSharedClassification(),s2FailureKnowledgeInput(),
+                "The public contract names '.size'.","${root}/workspace-valid",
+                executor:S2FailureKnowledgeBridgeExecutor())
+            valid.atomBundle=valid.atomBundle+" "
+            var hashDrift=""
+            try { _=exportTeacherFailureKnowledgeCandidate(valid,root,"${root}/hash-drift-output") }
+            catch (e: Exception) { hashDrift=e.message }
+            @Expect(hashDrift,"failure_knowledge_export_invalid")
+            @Expect(exists(Path("${root}/hash-drift-output")),false)
+            let outside=TeacherFailureKnowledgeCandidateResult()
+            var exportDiagnostic=""
+            try { _=exportTeacherFailureKnowledgeCandidate(outside,root,"${root}/knowledge-export") }
+            catch (e: Exception) { exportDiagnostic=e.message }
+            @Expect(exportDiagnostic,"failure_knowledge_export_invalid")
+            @Expect(exists(Path("${root}/knowledge-export")),false)
+        } finally { try { remove(Path(root),recursive:true) } catch (_: Exception) {} }
+    }
+
     @TestCase public func ruleProjectionSortsNumericPriorityBoundaries(): Unit {
         let hash = "sha256:${String(Array<Rune>(64, repeat: r'a'))}"
         let projection = teacherContextAssetProjection("rules", [

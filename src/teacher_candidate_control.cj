@@ -45,6 +45,131 @@ public class TeacherAtomExecutionResult {
     public var ok=false;public var diagnostic="atom_test_failed";public var evidenceJson="";public var feedback="";public init(){}
 }
 
+public class TeacherFailureKnowledgeAtomInput {
+    public let knowledgeFamily: String; public let concept: String
+    public let explanation: String; public let example: String; public let citation: String
+    public let targetVersion: String; public let missingKnowledge: String
+    public let positiveSource: String; public let negativeSource: String; public let boundarySource: String
+    public let negativeDiagnostic: String
+    public let positiveDependencyProfile: String; public let negativeDependencyProfile: String
+    public let boundaryDependencyProfile: String
+    public init(knowledgeFamily: String, concept: String, explanation: String, example: String,
+        citation: String, targetVersion: String, missingKnowledge: String,
+        positiveSource: String, negativeSource: String, boundarySource: String,
+        negativeDiagnostic: String, positiveDependencyProfile: String, negativeDependencyProfile: String,
+        boundaryDependencyProfile: String) {
+        this.knowledgeFamily=knowledgeFamily;this.concept=concept;this.explanation=explanation
+        this.example=example;this.citation=citation;this.targetVersion=targetVersion
+        this.missingKnowledge=missingKnowledge
+        this.positiveSource=positiveSource;this.negativeSource=negativeSource;this.boundarySource=boundarySource
+        this.negativeDiagnostic=negativeDiagnostic;this.positiveDependencyProfile=positiveDependencyProfile
+        this.negativeDependencyProfile=negativeDependencyProfile
+        this.boundaryDependencyProfile=boundaryDependencyProfile
+    }
+}
+
+public class TeacherFailureKnowledgeCandidateResult {
+    public var ok=false; public var diagnostic="failure_knowledge_adapter_invalid"
+    public var observation=""; public var atom=""; public var atomBundle=""
+    public var candidate=""; public var ckbJsonl=""; public var manifest=""
+    public init() {}
+}
+
+private func teacherFailureKnowledgeInputString(object: JsonObject, name: String): String {
+    match (object.get(name)) { case Some(value) => value.asString().getValue(); case None => "" }
+}
+
+private func teacherFailureKnowledgeInputSafe(value: String, maxBytes: Int64): Bool {
+    if (value.isEmpty() || value.toArray().size > maxBytes) { return false }
+    let lower=value.toAsciiLower()
+    if (candidateForbidden(value)) { return false }
+    for (marker in ["/users/", "/home/", "/private/", "authorization:", "bearer ",
+        "api_key", "token=", "password", "secret=", "expectedoutput", "reference solution"]) {
+        if (lower.contains(marker)) { return false }
+    }
+    true
+}
+
+private func renderTeacherFailureKnowledgeAtomInputEvidence(value: TeacherFailureKnowledgeAtomInput): String {
+    "{\"schemaVersion\":\"teacher-failure-knowledge-atom-input-v1\"," +
+        "\"knowledgeFamily\":\"${candidateEscape(value.knowledgeFamily)}\"," +
+        "\"concept\":\"${candidateEscape(value.concept)}\",\"explanation\":\"${candidateEscape(value.explanation)}\"," +
+        "\"example\":\"${candidateEscape(value.example)}\",\"citation\":\"${candidateEscape(value.citation)}\"," +
+        "\"targetVersion\":\"${candidateEscape(value.targetVersion)}\",\"missingKnowledge\":\"${candidateEscape(value.missingKnowledge)}\"," +
+        "\"positiveSource\":\"${candidateEscape(value.positiveSource)}\",\"negativeSource\":\"${candidateEscape(value.negativeSource)}\"," +
+        "\"boundarySource\":\"${candidateEscape(value.boundarySource)}\",\"negativeDiagnostic\":\"${candidateEscape(value.negativeDiagnostic)}\"," +
+        "\"positiveDependencyProfile\":\"${candidateEscape(value.positiveDependencyProfile)}\"," +
+        "\"negativeDependencyProfile\":\"${candidateEscape(value.negativeDependencyProfile)}\"," +
+        "\"boundaryDependencyProfile\":\"${candidateEscape(value.boundaryDependencyProfile)}\"}"
+}
+
+public func renderTeacherFailureKnowledgeAtomInput(value: TeacherFailureKnowledgeAtomInput): String {
+    let profiles=[value.positiveDependencyProfile,value.negativeDependencyProfile,value.boundaryDependencyProfile]
+    var profilesValid=true
+    for (profile in profiles) { if (!["none", "stdx-magic"].contains(profile)) { profilesValid=false } }
+    if (!teacherK4Family(value.knowledgeFamily) ||
+        !value.citation.startsWith("https://docs.cangjie-lang.cn/") ||
+        !teacherFailureKnowledgeInputSafe(value.concept, 256) ||
+        !teacherFailureKnowledgeInputSafe(value.explanation, 8192) ||
+        !teacherFailureKnowledgeInputSafe(value.example, 4096) ||
+        !teacherFailureKnowledgeInputSafe(value.targetVersion, 128) ||
+        !teacherFailureKnowledgeInputSafe(value.missingKnowledge, 1024) ||
+        !teacherFailureKnowledgeInputSafe(value.positiveSource, 32768) ||
+        !teacherFailureKnowledgeInputSafe(value.negativeSource, 32768) ||
+        !teacherFailureKnowledgeInputSafe(value.boundarySource, 32768) ||
+        !teacherFailureKnowledgeInputSafe(value.negativeDiagnostic, 1024) ||
+        !profilesValid ||
+        value.positiveSource.trimAscii().startsWith("package ") ||
+        value.negativeSource.trimAscii().startsWith("package ") ||
+        value.boundarySource.trimAscii().startsWith("package ")) {
+        throw IllegalArgumentException("failure_knowledge_input_invalid")
+    }
+    let rendered=renderTeacherFailureKnowledgeAtomInputEvidence(value)
+    if (rendered.toArray().size > 131072) {
+        throw IllegalArgumentException("failure_knowledge_input_too_large")
+    }
+    rendered
+}
+
+public func parseTeacherFailureKnowledgeAtomInputBytes(raw: Array<UInt8>): TeacherFailureKnowledgeAtomInput {
+    if (raw.size > 131072) { throw IllegalArgumentException("failure_knowledge_input_too_large") }
+    let text=try { String.fromUtf8(raw) } catch (_: Exception) {
+        throw IllegalArgumentException("invalid_response_encoding")
+    }
+    parseTeacherFailureKnowledgeAtomInput(text)
+}
+
+public func parseTeacherFailureKnowledgeAtomInput(raw: String): TeacherFailureKnowledgeAtomInput {
+    try {
+        let object=JsonValue.fromStr(raw).asObject()
+        if (object.getFields().size != 15 ||
+            teacherFailureKnowledgeInputString(object,"schemaVersion") !=
+                "teacher-failure-knowledge-atom-input-v1") {
+            throw IllegalArgumentException("failure_knowledge_input_invalid")
+        }
+        let value=TeacherFailureKnowledgeAtomInput(
+            teacherFailureKnowledgeInputString(object,"knowledgeFamily"),
+            teacherFailureKnowledgeInputString(object,"concept"),
+            teacherFailureKnowledgeInputString(object,"explanation"),
+            teacherFailureKnowledgeInputString(object,"example"),
+            teacherFailureKnowledgeInputString(object,"citation"),
+            teacherFailureKnowledgeInputString(object,"targetVersion"),
+            teacherFailureKnowledgeInputString(object,"missingKnowledge"),
+            teacherFailureKnowledgeInputString(object,"positiveSource"),
+            teacherFailureKnowledgeInputString(object,"negativeSource"),
+            teacherFailureKnowledgeInputString(object,"boundarySource"),
+            teacherFailureKnowledgeInputString(object,"negativeDiagnostic"),
+            teacherFailureKnowledgeInputString(object,"positiveDependencyProfile"),
+            teacherFailureKnowledgeInputString(object,"negativeDependencyProfile"),
+            teacherFailureKnowledgeInputString(object,"boundaryDependencyProfile"))
+        if (raw != renderTeacherFailureKnowledgeAtomInput(value)) {
+            throw IllegalArgumentException("failure_knowledge_input_invalid")
+        }
+        value
+    } catch (e: IllegalArgumentException) { throw e }
+    catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
+}
+
 // Shared execution boundary for both the legacy benchmark-gap flow and the
 // failure-asset knowledge adapter. It deliberately reuses the established
 // atom runner instead of introducing a second knowledge publication path.
@@ -1223,12 +1348,17 @@ private func teacherExtractorOutputSchema():String{
 private func emptyTeacherAtomSpec():TeacherAtomSpec{TeacherAtomSpec("","","","","","","","","","","","","","","","")}
 private func teacherK4Family(v:String):Bool{["syntax","standard_library","algorithm_pattern","stdx","toolchain","compiler_diagnostic","version_migration","engineering_practice"].contains(v)}
 
-private func teacherExecutableAtomBundle(identity: String, row: TeacherGapRow, spec: TeacherAtomSpec,root:String,run:TeacherRunManifest): String {
+private func teacherExecutableAtomBundleCore(identity: String, targetVersion: String,
+    spec: TeacherAtomSpec, provenance: String): String {
     let tests = "[{\"category\":\"positive\",\"operation\":\"contains\",\"input\":\"atom\",\"needle\":\"atom\",\"expected\":\"true\",\"source\":\"${candidateEscape(spec.positiveSource)}\",\"dependencyProfile\":\"${candidateEscape(spec.positiveDependencyProfile)}\",\"expectedMode\":\"pass\"},{\"category\":\"negative\",\"operation\":\"contains\",\"input\":\"safe\",\"needle\":\"forbidden\",\"expected\":\"false\",\"source\":\"${candidateEscape(spec.negativeSource)}\",\"dependencyProfile\":\"${candidateEscape(spec.negativeDependencyProfile)}\",\"expectedMode\":\"compile_reject\",\"expectedDiagnostic\":\"${candidateEscape(spec.negativeDiagnostic)}\"},{\"category\":\"boundary\",\"operation\":\"rune_count\",\"input\":\"😀\",\"expected\":\"1\",\"source\":\"${candidateEscape(spec.boundarySource)}\",\"dependencyProfile\":\"${candidateEscape(spec.boundaryDependencyProfile)}\",\"expectedMode\":\"pass\"}]"
-    let canonical = candidatePart(identity)+candidatePart(spec.sourceClass)+candidatePart(spec.citation.toAsciiLower())+candidatePart(row.targetVersion)+candidatePart(spec.explanation)+candidatePart("true")+candidatePart(tests)
+    let canonical = candidatePart(identity)+candidatePart(spec.sourceClass)+candidatePart(spec.citation.toAsciiLower())+candidatePart(targetVersion)+candidatePart(spec.explanation)+candidatePart("true")+candidatePart(tests)
     let hash = "sha256:${teacherStableHash(canonical)}"
+    "{\"atomId\":\"${candidateEscape(identity)}\",\"knowledgeFamily\":\"${candidateEscape(spec.family)}\",\"sourceClass\":\"${candidateEscape(spec.sourceClass)}\",\"citation\":\"${candidateEscape(spec.citation)}\",\"targetVersion\":\"${candidateEscape(targetVersion)}\",\"candidateHash\":\"${hash}\",\"knowledgeText\":\"${candidateEscape(spec.explanation)}\",\"example\":\"${candidateEscape(spec.example)}\",\"extractor\":{\"provider\":\"${spec.provider}\",\"model\":\"${spec.model}\",\"exitCode\":0,\"transcriptHash\":\"${spec.transcriptHash}\"},\"purificationPassed\":true,\"tests\":${tests}${provenance}}"
+}
+
+private func teacherExecutableAtomBundle(identity: String, row: TeacherGapRow, spec: TeacherAtomSpec,root:String,run:TeacherRunManifest): String {
     let provenance=if(spec.sourceClass=="teacher_empirical"){",\"teacherEmpiricalProvenance\":${teacherEmpiricalProvenance(row,root,run)}"}else{""}
-    "{\"atomId\":\"${candidateEscape(identity)}\",\"knowledgeFamily\":\"${candidateEscape(spec.family)}\",\"sourceClass\":\"${candidateEscape(spec.sourceClass)}\",\"citation\":\"${candidateEscape(spec.citation)}\",\"targetVersion\":\"${candidateEscape(row.targetVersion)}\",\"candidateHash\":\"${hash}\",\"knowledgeText\":\"${candidateEscape(spec.explanation)}\",\"example\":\"${candidateEscape(spec.example)}\",\"extractor\":{\"provider\":\"${spec.provider}\",\"model\":\"${spec.model}\",\"exitCode\":0,\"transcriptHash\":\"${spec.transcriptHash}\"},\"purificationPassed\":true,\"tests\":${tests}${provenance}}"
+    teacherExecutableAtomBundleCore(identity,row.targetVersion,spec,provenance)
 }
 
 private func teacherEmpiricalProvenance(row:TeacherGapRow,root:String,run:TeacherRunManifest):String{
@@ -1280,6 +1410,152 @@ private func renderTeacherCkbGap(row: TeacherGapRow, runId: String, bundle: Stri
     let hash=teacherCkbGapCandidateHash(row,runId,canonicalBundle,evidenceHash,evidence)
     let sourceField=if(row.sourceClass=="teacher_empirical"){",\"sourceClass\":\"teacher_empirical\""}else{""}
     "{\"schemaVersion\":\"ckb-benchmark-gap-v1\",\"datasetVersion\":\"${candidateEscape(row.datasetVersion)}\",\"teacherRunId\":\"${candidateEscape(runId)}\",\"evidenceHash\":\"${evidenceHash}\",\"evidence\":\"${candidateEscape(evidence)}\",\"candidateHash\":\"${hash}\",\"candidatePath\":\"${candidatePath}\",\"revision\":1,\"attempt\":1,\"failureTaxonomy\":\"${candidateEscape(row.failureTaxonomy)}\",\"knowledgeGapConfirmations\":${row.confirmations}${sourceField},\"caseId\":\"${candidateEscape(row.caseId)}\",\"benchmark\":\"${candidateEscape(row.benchmark)}\",\"taskText\":\"${candidateEscape(row.taskText)}\",\"visibleTestExcerpt\":\"${candidateEscape(row.visibleTestExcerpt)}\",\"compilerOutput\":\"${candidateEscape(row.compilerOutput)}\",\"missingKnowledge\":\"${candidateEscape(row.missingKnowledge)}\",\"interfaceId\":\"${candidateEscape(row.interfaceId)}\",\"contentFamily\":\"${candidateEscape(row.contentFamily)}\",\"updateMechanism\":\"${candidateEscape(row.updateMechanism)}\",\"targetVersion\":\"${candidateEscape(row.targetVersion)}\",\"officialCitation\":\"${candidateEscape(row.citation)}\",\"knowledgeAtomTestBundle\":${canonicalBundle},\"knowledgeAtomCandidate\":true}"
+}
+
+public func buildTeacherFailureKnowledgeCandidate(failure: TeacherCompletionFailureInput,
+    classification: TeacherFailureAssetClassification, input: TeacherFailureKnowledgeAtomInput,
+    authorityEvidence: String, workspaceRoot: String, protectedArtifacts!: Array<String> = [],
+    executor!: TeacherCommandExecutor = NativeTeacherCommandExecutor(),
+    timeoutMillis!: Int64 = 600000): TeacherFailureKnowledgeCandidateResult {
+    let out=TeacherFailureKnowledgeCandidateResult()
+    try {
+        if (!classification.knowledgeEligible || classification.schemaVersion !=
+            "ckb-completion-failure-classification-v2" ||
+            classification.failureEvidenceHash != failure.evidenceHash ||
+            renderTeacherFailureAssetClassification(classification) !=
+                renderTeacherFailureAssetClassification(parseTeacherFailureAssetClassification(
+                    renderTeacherFailureAssetClassification(classification))) ||
+            authorityEvidence.isEmpty() || authorityEvidence.toArray().size > 32768 ||
+            !teacherFailureKnowledgeInputSafe(authorityEvidence, 32768) ||
+            workspaceRoot.isEmpty() || timeoutMillis < 1 || timeoutMillis > 3600000) {
+            out.diagnostic="failure_knowledge_adapter_invalid";return out
+        }
+        let canonicalInput=renderTeacherFailureKnowledgeAtomInput(input)
+        let relevance=validateTeacherAuthorityRelevance(authorityEvidence,input.missingKnowledge,
+            input.explanation,input.example,input.positiveSource,input.negativeSource,input.boundarySource,
+            positiveDependencyProfile:input.positiveDependencyProfile,
+            negativeDependencyProfile:input.negativeDependencyProfile,
+            boundaryDependencyProfile:input.boundaryDependencyProfile)
+        if (!relevance.ok) { out.diagnostic=relevance.diagnostic;return out }
+        let observation=normalizeObservation(TeacherObservation(failure.caseId,input.knowledgeFamily,
+            input.concept,input.targetVersion,input.explanation,input.citation,"official",
+            "sha256:${teacherStableHash(failure.evidenceHash+classification.classificationEvidenceHash+canonicalInput)}"))
+        let identity=canonicalKnowledgeIdentity(observation)
+        let spec=TeacherAtomSpec(input.knowledgeFamily,input.concept,input.explanation,input.example,
+            input.citation,"official",input.positiveSource,input.negativeSource,input.boundarySource,
+            input.negativeDiagnostic,input.positiveDependencyProfile,input.negativeDependencyProfile,
+            input.boundaryDependencyProfile,"sha256:${teacherStableHash(canonicalInput)}",
+            "failure_bridge","typed_authority_v1")
+        let rawBundle=teacherExecutableAtomBundleCore(identity,input.targetVersion,spec,"")
+        let execution=executeTeacherKnowledgeAtomCandidate(rawBundle,workspaceRoot,executor:executor,
+            timeoutMillis:timeoutMillis)
+        if (!execution.ok) { out.diagnostic=execution.diagnostic;return out }
+        let bundle=recordTeacherAtomTestExecution(rawBundle,execution.evidenceJson)
+        let candidateValue=renderCandidateKnowledgeExport(observation,input.example,
+            buildKnowledgeAtomTestBundle(input.positiveSource,input.negativeSource,input.boundarySource))
+        let candidate=renderTeacherCandidateExport(candidateValue)
+        let protected=ArrayList<String>();protected.add(failure.failureObservation)
+        for (value in protectedArtifacts) { protected.add(value) }
+        // Compare only the Student-visible semantic projection. The execution/CKB JSON is
+        // Teacher-owned audit material; comparing JSON punctuation against a protected JSON
+        // envelope creates false positives without strengthening the Student boundary.
+        let visible=input.concept+"\n"+input.explanation+"\n"+input.example+"\n"+
+            input.positiveSource+"\n"+input.negativeSource+"\n"+input.boundarySource
+        let leakage=auditTextAgainstProtectedArtifacts(visible,protected.toArray())
+        if (!leakage.passed || candidateForbidden(candidate+bundle)) {
+            out.diagnostic="candidate_leakage";return out
+        }
+        let row=TeacherGapRow();row.datasetVersion=failure.datasetVersion
+        row.teacherRunId=failure.runId;row.evidenceHash=failure.evidenceHash
+        row.evidence="failureEvidenceHash=${failure.evidenceHash}|classificationEvidenceHash=${classification.classificationEvidenceHash}"
+        row.caseId=failure.caseId;row.benchmark="humaneval";row.taskText=input.explanation
+        row.visibleTestExcerpt=input.example;row.compilerOutput=authorityEvidence
+        row.missingKnowledge=input.missingKnowledge;row.interfaceId=input.concept
+        row.contentFamily=input.knowledgeFamily;row.updateMechanism="failure_driven_knowledge_atom"
+        row.targetVersion=input.targetVersion;row.citation=input.citation;row.sourceClass="official"
+        row.failureTaxonomy=failure.failureKind;row.confirmations=2
+        let ckb=renderTeacherCkbGap(row,failure.runId,bundle,spec.transcriptHash)
+        let manifestEvidence="{\"schemaVersion\":\"teacher-failure-knowledge-candidate-v1\"," +
+            "\"failureEvidenceHash\":\"${failure.evidenceHash}\",\"classificationEvidenceHash\":\"${classification.classificationEvidenceHash}\"," +
+            "\"atomBundleHash\":\"sha256:${teacherStableHash(bundle)}\",\"candidateHash\":\"sha256:${teacherStableHash(candidate)}\"," +
+            "\"ckbGapHash\":\"sha256:${teacherStableHash(ckb)}\"}"
+        out.observation=renderTeacherObservation(observation);out.atom="${identity}\t${teacherEscapeField(input.explanation)}"
+        out.atomBundle=bundle;out.candidate=candidate;out.ckbJsonl=ckb
+        let manifestPrefix="{\"schemaVersion\":\"teacher-failure-knowledge-candidate-v1\"," +
+            "\"failureEvidenceHash\":\"${failure.evidenceHash}\",\"classificationEvidenceHash\":\"${classification.classificationEvidenceHash}\"," +
+            "\"atomBundleHash\":\"sha256:${teacherStableHash(bundle)}\",\"candidateHash\":\"sha256:${teacherStableHash(candidate)}\"," +
+            "\"ckbGapHash\":\"sha256:${teacherStableHash(ckb)}\""
+        out.manifest="${manifestPrefix},\"artifactHash\":\"sha256:${teacherStableHash(manifestEvidence)}\"}"
+        out.ok=true;out.diagnostic="ok"
+    } catch (e: IllegalArgumentException) {
+        out.diagnostic=if (["invalid_response_encoding","malformed_json","failure_knowledge_input_invalid",
+            "failure_knowledge_input_too_large","authority_anchor_missing","candidate_leakage",
+            "atom_test_timeout","atom_test_failed","atom_source_package_forbidden",
+            "atom_dependency_profile_forbidden","malformed_atom_test_bundle"].contains(e.message)) {
+            e.message
+        } else { "failure_knowledge_adapter_invalid" }
+    } catch (_: Exception) { out.diagnostic="failure_knowledge_adapter_invalid" }
+    out
+}
+
+public func exportTeacherFailureKnowledgeCandidate(result: TeacherFailureKnowledgeCandidateResult,
+    allowedRoot: String, outputRoot: String): String {
+    if (!result.ok || result.diagnostic != "ok" || result.observation.isEmpty() || result.atom.isEmpty() ||
+        result.atomBundle.isEmpty() || result.candidate.isEmpty() || result.ckbJsonl.isEmpty() ||
+        result.manifest.isEmpty() || !teacherFailureKnowledgeCandidateResultValid(result)) {
+        throw IllegalArgumentException("failure_knowledge_export_invalid")
+    }
+    let canonicalRoot=teacherCanonicalArtifactRoot(allowedRoot)
+    let target=Path(outputRoot)
+    if (!target.isAbsolute() || exists(target) || canonicalize(target.parent).toString() != canonicalRoot ||
+        !teacherArtifactSafeComponent(target.fileName)) {
+        throw IllegalArgumentException("artifact_output_invalid")
+    }
+    let stageName="knowledge-stage-${teacherStableHash(result.manifest)}"
+    let stage=teacherCreateArtifactOutputRoot(canonicalRoot,"${canonicalRoot}/${stageName}")
+    try {
+        _=teacherAtomicWrite("${stage}/bridge-manifest.json",result.manifest+"\n")
+        _=teacherAtomicWrite("${stage}/observations.tsv",result.observation+"\n")
+        _=teacherAtomicWrite("${stage}/atoms.tsv",result.atom+"\n")
+        _=teacherAtomicWrite("${stage}/atom-tests.jsonl",result.atomBundle+"\n")
+        _=teacherAtomicWrite("${stage}/candidate-knowledge.tsv",result.candidate+"\n")
+        _=teacherAtomicWrite("${stage}/candidate-knowledge/ckb-benchmark-gap.jsonl",result.ckbJsonl+"\n")
+        rename(Path(stage),to:target,overwrite:false)
+    } catch (e: Exception) {
+        try { if (exists(Path(stage))) { remove(Path(stage),recursive:true) } } catch (_: Exception) {}
+        throw e
+    }
+    result.manifest
+}
+
+private func teacherFailureKnowledgeCandidateResultValid(
+    result: TeacherFailureKnowledgeCandidateResult): Bool {
+    try {
+        let manifest=JsonValue.fromStr(result.manifest).asObject()
+        if (manifest.getFields().size != 7 || candidateString(manifest,"schemaVersion") !=
+            "teacher-failure-knowledge-candidate-v1") { return false }
+        let failureHash=candidateString(manifest,"failureEvidenceHash")
+        let classificationHash=candidateString(manifest,"classificationEvidenceHash")
+        let prefix="{\"schemaVersion\":\"teacher-failure-knowledge-candidate-v1\"," +
+            "\"failureEvidenceHash\":\"${failureHash}\",\"classificationEvidenceHash\":\"${classificationHash}\"," +
+            "\"atomBundleHash\":\"sha256:${teacherStableHash(result.atomBundle)}\",\"candidateHash\":\"sha256:${teacherStableHash(result.candidate)}\"," +
+            "\"ckbGapHash\":\"sha256:${teacherStableHash(result.ckbJsonl)}\""
+        let evidence=prefix+"}"
+        let expected=prefix+",\"artifactHash\":\"sha256:${teacherStableHash(evidence)}\"}"
+        if (result.manifest != expected) { return false }
+        let canonical=canonicalizeTeacherCkbKnowledgeAtomBundle(result.atomBundle.toArray())
+        if (canonical[1] != "ok" || canonical[0] != result.atomBundle) { return false }
+        let bundle=JsonValue.fromStr(result.atomBundle).asObject()
+        let execution=bundle.get("execution").getOrThrow().asObject()
+        if (candidateInt(execution,"total",-1) != 3 || candidateInt(execution,"passed",-1) != 3 ||
+            candidateInt(execution,"failed",-1) != 0 || candidateString(execution,"status") != "passed") {
+            return false
+        }
+        let ckb=JsonValue.fromStr(result.ckbJsonl).asObject()
+        ckb.get("knowledgeAtomTestBundle").getOrThrow().toString() == result.atomBundle &&
+            candidateBool(ckb,"knowledgeAtomCandidate") &&
+            candidateInt(ckb,"knowledgeGapConfirmations",0) == 2
+    } catch (_: Exception) { false }
 }
 
 private func teacherEmpiricalEvidenceSuffix(bundle:String,sourceClass:String):String{

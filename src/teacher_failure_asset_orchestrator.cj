@@ -236,6 +236,16 @@ public func buildTeacherKnowledgeCandidateFromFailureAsset(classification: Teach
         timeoutMillis: timeoutMillis)
 }
 
+public func buildTeacherKnowledgeCandidateFromFailureAsset(failure: TeacherCompletionFailureInput,
+    classification: TeacherFailureAssetClassification, input: TeacherFailureKnowledgeAtomInput,
+    authorityEvidence: String, workspaceRoot: String, protectedArtifacts!: Array<String> = [],
+    executor!: TeacherCommandExecutor = NativeTeacherCommandExecutor(),
+    timeoutMillis!: Int64 = 600000): TeacherFailureKnowledgeCandidateResult {
+    buildTeacherFailureKnowledgeCandidate(failure, classification, input, authorityEvidence,
+        workspaceRoot, protectedArtifacts: protectedArtifacts, executor: executor,
+        timeoutMillis: timeoutMillis)
+}
+
 public func exportTeacherContextCandidateSet(value: TeacherContextCandidateSet, outputRoot: String): String {
     let manifest = renderTeacherContextCandidateSetManifest(value)
     let target = Path(outputRoot).join(value.candidateSetId)
