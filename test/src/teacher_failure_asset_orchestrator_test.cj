@@ -693,6 +693,24 @@ public class TeacherFailureAssetOrchestratorTest {
             let legacyBase = loadTeacherContextBaseStateV2(root, legacySkillPath)
             @Expect(legacyBase.skillsLineage, "humaneval_164_derived")
 
+            let legacyAuditPath = "${root}/legacy-knowledge-audit"
+            teacherCopyTree(legacySkillPath, legacyAuditPath)
+            let legacyContentHash =
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            var legacyReference = teacherReadUtf8File("${legacyAuditPath}/knowledge-reference.json")
+            legacyReference = s2ReplaceRequired(legacyReference,
+                "\"knowledgeContentHash\":\"sha256:39c400fb1e29b16784f5305012430e3cdcc35e7d4b2c6aceb37b4e6892d29ece\"",
+                "\"knowledgeContentHash\":\"${legacyContentHash}\"")
+            _ = teacherAtomicWrite("${legacyAuditPath}/knowledge-reference.json", legacyReference)
+            var legacyManifest = teacherReadUtf8File("${legacyAuditPath}/student-context-manifest.json")
+            legacyManifest = s2ReplaceRequired(legacyManifest,
+                "\"knowledgeContentHash\":\"sha256:39c400fb1e29b16784f5305012430e3cdcc35e7d4b2c6aceb37b4e6892d29ece\"",
+                "\"knowledgeContentHash\":\"${legacyContentHash}\"")
+            _ = teacherAtomicWrite("${legacyAuditPath}/student-context-manifest.json",
+                s2ResealTrailingHash(legacyManifest, ",\"compositeHash\":\"")[0])
+            @Expect(loadTeacherContextBaseStateV2(root, legacyAuditPath).knowledgeVersion,
+                "cangjie-1.0.0-synthetic")
+
             let falsePath = "${root}/mixed-falsely-independent"
             teacherCopyTree(mixedPath, falsePath)
             var falseManifest = teacherReadUtf8File("${falsePath}/student-context-manifest.json")

@@ -248,7 +248,15 @@ public func loadTeacherContextBaseStateV2(allowedRoot: String,
         let combinationEvidence = teacherJoin(combinationValues.map(
             {value: String => "${value.toArray().size}:${value}"}), "")
         let expectedCombination = "sha256:${teacherStableHash(combinationEvidence)}"
-        if (auditRaw != auditCanonical || teacherBaseString(audit, "combinationAuditHash") != expectedCombination) {
+        let legacyCombinationValues = [teacherBaseString(object, "rulesHash"),
+            teacherBaseString(object, "skillProjectionHash"), knowledge.knowledgeCandidateHash,
+            teacherBaseString(audit, "sourceClosureHash"), teacherBaseString(audit, "protectedClosureHash")]
+        let legacyCombinationEvidence = teacherJoin(legacyCombinationValues.map(
+            {value: String => "${value.toArray().size}:${value}"}), "")
+        let legacyExpectedCombination = "sha256:${teacherStableHash(legacyCombinationEvidence)}"
+        let actualCombination = teacherBaseString(audit, "combinationAuditHash")
+        if (auditRaw != auditCanonical ||
+            !(actualCombination == expectedCombination || actualCombination == legacyExpectedCombination)) {
             throw IllegalArgumentException("candidate_base_composite_mismatch")
         }
         let expectedAggregate = if (rules[4] == "independent" && skills[4] == "independent" &&
