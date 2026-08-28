@@ -34,9 +34,9 @@ private func s2FailureKnowledgeInput(): TeacherFailureKnowledgeAtomInput {
         "Read values.size after constructing an ArrayList.",
         "https://docs.cangjie-lang.cn/docs/1.0.0/libs/std/collection/collection_package_api/collection_package_classes.html",
         "cangjie-1.0.0", "g-arraylist-size-property",
-        "main() { let values = [1, 2]; let size = values.size; println(size) }",
-        "main() { let values = [1, 2]; let size = values.size(); println(size) }",
-        "main() { let values = [\"中文😀\"]; let size = values.size; println(size) }",
+        "main() {\n    let values = [1, 2]\n    let size = values.size\n    println(size)\n}",
+        "main() {\n    let values = [1, 2]\n    let size = values.size()\n    println(size)\n}",
+        "main() {\n    let values = [\"中文😀\"]\n    let size = values.size\n    println(size)\n}",
         "no matching function for operator '()'", "none", "none", "none")
 }
 

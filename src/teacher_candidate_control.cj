@@ -1450,7 +1450,10 @@ public func buildTeacherFailureKnowledgeCandidate(failure: TeacherCompletionFail
         let execution=executeTeacherKnowledgeAtomCandidate(rawBundle,workspaceRoot,executor:executor,
             timeoutMillis:timeoutMillis)
         if (!execution.ok) { out.diagnostic=execution.diagnostic;return out }
-        let bundle=recordTeacherAtomTestExecution(rawBundle,execution.evidenceJson)
+        let recordedBundle=recordTeacherAtomTestExecution(rawBundle,execution.evidenceJson)
+        let canonicalBundle=canonicalizeTeacherCkbKnowledgeAtomBundle(recordedBundle.toArray())
+        if (canonicalBundle[1] != "ok") { throw IllegalArgumentException(canonicalBundle[1]) }
+        let bundle=canonicalBundle[0]
         let candidateValue=renderCandidateKnowledgeExport(observation,input.example,
             buildKnowledgeAtomTestBundle(input.positiveSource,input.negativeSource,input.boundarySource))
         let candidate=renderTeacherCandidateExport(candidateValue)
