@@ -29,7 +29,8 @@ public class TeacherCliOptions {
     public var extractor = "codex"
     public var sourceManifest = ""
     public var failurePath = ""
-    public var classificationPath = ""
+    public var classificationAOutput = ""
+    public var classificationBOutput = ""
     public var expectedHash = ""
     public var baseContextManifest = ""
     public var baseContextRoot = ""
@@ -105,7 +106,8 @@ public func parseTeacherCliOptions(args: Array<String>): TeacherCliOptions {
             case "--extractor" => out.extractor = value
             case "--source-manifest" => out.sourceManifest = value
             case "--failure" => out.failurePath = value
-            case "--classification" => out.classificationPath = value
+            case "--classification-a-output" => out.classificationAOutput = value
+            case "--classification-b-output" => out.classificationBOutput = value
             case "--expected-hash" => out.expectedHash = value
             case "--base-context-manifest" => out.baseContextManifest = value
             case "--base-context-root" => out.baseContextRoot = value
@@ -680,7 +682,8 @@ private func runTeacherFailureAssetsCommand(options: TeacherCliOptions): Int64 {
 public func runTeacherFailureKnowledgeBuild(options: TeacherCliOptions,
     atomExecutor!: TeacherCommandExecutor = NativeTeacherCommandExecutor()): Int64 {
     if (options.allowedRoot.isEmpty() || options.failurePath.isEmpty() ||
-        options.classificationPath.isEmpty() || options.expectedHash.isEmpty() ||
+        options.classificationAOutput.isEmpty() || options.classificationBOutput.isEmpty() ||
+        options.expectedHash.isEmpty() ||
         options.authority.isEmpty() || options.knowledgeInput.isEmpty() ||
         options.sourceRoot.isEmpty() || options.protectedRoot.isEmpty() ||
         options.adapterWorkspace.isEmpty() || options.outputRoot.isEmpty() ||
@@ -694,11 +697,14 @@ public func runTeacherFailureKnowledgeBuild(options: TeacherCliOptions,
         failureRaw != renderTeacherCompletionFailureInput(failure)) {
         throw IllegalArgumentException("failure_classification_binding_mismatch")
     }
-    let classificationRaw=teacherReadUtf8File(teacherResolveArtifactInput(options.allowedRoot,
-        options.classificationPath)).trimAscii()
-    let classification=parseTeacherFailureAssetClassification(classificationRaw)
-    if (!classification.knowledgeEligible || classification.failureEvidenceHash != failure.evidenceHash ||
-        classificationRaw != renderTeacherFailureAssetClassification(classification)) {
+    let classificationARaw=teacherReadUtf8File(teacherResolveArtifactInput(options.allowedRoot,
+        options.classificationAOutput)).trimAscii()
+    let classificationBRaw=teacherReadUtf8File(teacherResolveArtifactInput(options.allowedRoot,
+        options.classificationBOutput)).trimAscii()
+    let classificationA=parseTeacherFailureAssetClassifierResponse(classificationARaw)
+    let classificationB=parseTeacherFailureAssetClassifierResponse(classificationBRaw)
+    let classification=reconcileTeacherFailureAssetClassifications(classificationA,classificationB)
+    if (!classification.knowledgeEligible || classification.failureEvidenceHash != failure.evidenceHash) {
         throw IllegalArgumentException("failure_classification_binding_mismatch")
     }
     let input=parseTeacherFailureKnowledgeAtomInput(teacherReadUtf8File(

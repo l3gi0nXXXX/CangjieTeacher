@@ -371,8 +371,11 @@ public class TeacherFailureAssetOrchestratorTest {
             Directory.create(Path("${root}/protected"),recursive:true)
             Directory.create(Path("${root}/adapter-workspace"),recursive:true)
             _=teacherAtomicWrite("${root}/failure.json",renderTeacherCompletionFailureInput(failure)+"\n")
-            _=teacherAtomicWrite("${root}/classification.json",
-                renderTeacherFailureAssetClassification(s2FailureKnowledgeSharedClassification())+"\n")
+            let internal=s2InternalClassification("knowledge_gap",true,false,false,"missing_versioned_fact")
+            _=teacherAtomicWrite("${root}/classification-a.json",
+                renderTeacherFailureAssetClassifierResponse(internal)+"\n")
+            _=teacherAtomicWrite("${root}/classification-b.json",
+                renderTeacherFailureAssetClassifierResponse(internal)+"\n")
             _=teacherAtomicWrite("${root}/knowledge-input.json",
                 renderTeacherFailureKnowledgeAtomInput(s2FailureKnowledgeInput())+"\n")
             _=teacherAtomicWrite("${root}/authority.txt",
@@ -387,7 +390,8 @@ public class TeacherFailureAssetOrchestratorTest {
                 renderTeacherCompletionFailureInput(failure)+"\n")
             let options=TeacherCliOptions();options.command="failure-knowledge-build"
             options.allowedRoot=root;options.failurePath="${root}/failure.json"
-            options.classificationPath="${root}/classification.json"
+            options.classificationAOutput="${root}/classification-a.json"
+            options.classificationBOutput="${root}/classification-b.json"
             options.expectedHash=failure.evidenceHash;options.authority="${root}/authority.txt"
             options.knowledgeInput="${root}/knowledge-input.json";options.sourceRoot="${root}/source"
             options.protectedRoot="${root}/protected";options.adapterWorkspace="${root}/adapter-workspace"
@@ -397,7 +401,8 @@ public class TeacherFailureAssetOrchestratorTest {
             @Expect(executor.calls,Int64(8));@Expect(exists(Path("${root}/cli-output/bridge-manifest.json")),true)
             let drift=TeacherCliOptions();drift.command="failure-knowledge-build"
             drift.allowedRoot=root;drift.failurePath=options.failurePath
-            drift.classificationPath=options.classificationPath
+            drift.classificationAOutput=options.classificationAOutput
+            drift.classificationBOutput=options.classificationBOutput
             drift.expectedHash=String(Array<Rune>(64,repeat:r'0'));drift.authority=options.authority
             drift.knowledgeInput=options.knowledgeInput;drift.sourceRoot=options.sourceRoot
             drift.protectedRoot=options.protectedRoot;drift.adapterWorkspace=options.adapterWorkspace
@@ -407,11 +412,44 @@ public class TeacherFailureAssetOrchestratorTest {
             catch (e: Exception) { driftDiagnostic=e.message }
             @Expect(driftDiagnostic,"failure_classification_binding_mismatch")
             @Expect(exists(Path("${root}/drift-output")),false)
-            SymbolicLink.create(Path("${root}/authority-link.txt"),to:Path("${root}/authority.txt"))
+            let disagreement=s2InternalClassification("rules_gap",false,false,true,"missing_global_invariant")
+            _=teacherAtomicWrite("${root}/classification-disagreement.json",
+                renderTeacherFailureAssetClassifierResponse(disagreement)+"\n")
+            let disagreed=TeacherCliOptions();disagreed.command="failure-knowledge-build"
+            disagreed.allowedRoot=root;disagreed.failurePath=options.failurePath
+            disagreed.classificationAOutput=options.classificationAOutput
+            disagreed.classificationBOutput="${root}/classification-disagreement.json"
+            disagreed.expectedHash=failure.evidenceHash;disagreed.authority=options.authority
+            disagreed.knowledgeInput=options.knowledgeInput;disagreed.sourceRoot=options.sourceRoot
+            disagreed.protectedRoot=options.protectedRoot;disagreed.adapterWorkspace=options.adapterWorkspace
+            disagreed.outputRoot="${root}/disagreement-output";disagreed.runId=failure.runId
+            var disagreementDiagnostic=""
+            try { _=runTeacherFailureKnowledgeBuild(disagreed,atomExecutor:S2FailureKnowledgeBridgeExecutor()) }
+            catch (e: Exception) { disagreementDiagnostic=e.message }
+            @Expect(disagreementDiagnostic,"classification_requires_review")
+            @Expect(exists(Path("${root}/disagreement-output")),false)
+            File.writeTo(Path("${root}/classification-invalid-utf8.json"),[UInt8(0xff),UInt8(0xfe)])
+            let invalidUtf8=TeacherCliOptions();invalidUtf8.command="failure-knowledge-build"
+            invalidUtf8.allowedRoot=root;invalidUtf8.failurePath=options.failurePath
+            invalidUtf8.classificationAOutput="${root}/classification-invalid-utf8.json"
+            invalidUtf8.classificationBOutput=options.classificationBOutput
+            invalidUtf8.expectedHash=failure.evidenceHash;invalidUtf8.authority=options.authority
+            invalidUtf8.knowledgeInput=options.knowledgeInput;invalidUtf8.sourceRoot=options.sourceRoot
+            invalidUtf8.protectedRoot=options.protectedRoot;invalidUtf8.adapterWorkspace=options.adapterWorkspace
+            invalidUtf8.outputRoot="${root}/utf8-output";invalidUtf8.runId=failure.runId
+            var utf8Diagnostic=""
+            try { _=runTeacherFailureKnowledgeBuild(invalidUtf8,atomExecutor:S2FailureKnowledgeBridgeExecutor()) }
+            catch (e: Exception) { utf8Diagnostic=e.message }
+            @Expect(utf8Diagnostic,"invalid_response_encoding")
+            @Expect(exists(Path("${root}/utf8-output")),false)
+            SymbolicLink.create(Path("${root}/classification-a-link.json"),
+                to:Path("${root}/classification-a.json"))
             let symlinked=TeacherCliOptions();symlinked.command="failure-knowledge-build"
             symlinked.allowedRoot=root;symlinked.failurePath=options.failurePath
-            symlinked.classificationPath=options.classificationPath;symlinked.expectedHash=failure.evidenceHash
-            symlinked.authority="${root}/authority-link.txt";symlinked.knowledgeInput=options.knowledgeInput
+            symlinked.classificationAOutput="${root}/classification-a-link.json"
+            symlinked.classificationBOutput=options.classificationBOutput
+            symlinked.expectedHash=failure.evidenceHash
+            symlinked.authority=options.authority;symlinked.knowledgeInput=options.knowledgeInput
             symlinked.sourceRoot=options.sourceRoot;symlinked.protectedRoot=options.protectedRoot
             symlinked.adapterWorkspace=options.adapterWorkspace;symlinked.outputRoot="${root}/symlink-output"
             symlinked.runId=failure.runId
