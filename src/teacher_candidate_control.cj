@@ -1350,7 +1350,8 @@ private func teacherK4Family(v:String):Bool{["syntax","standard_library","algori
 
 private func teacherExecutableAtomBundleCore(identity: String, targetVersion: String,
     spec: TeacherAtomSpec, provenance: String): String {
-    let tests = "[{\"category\":\"positive\",\"operation\":\"contains\",\"input\":\"atom\",\"needle\":\"atom\",\"expected\":\"true\",\"source\":\"${candidateEscape(spec.positiveSource)}\",\"dependencyProfile\":\"${candidateEscape(spec.positiveDependencyProfile)}\",\"expectedMode\":\"pass\"},{\"category\":\"negative\",\"operation\":\"contains\",\"input\":\"safe\",\"needle\":\"forbidden\",\"expected\":\"false\",\"source\":\"${candidateEscape(spec.negativeSource)}\",\"dependencyProfile\":\"${candidateEscape(spec.negativeDependencyProfile)}\",\"expectedMode\":\"compile_reject\",\"expectedDiagnostic\":\"${candidateEscape(spec.negativeDiagnostic)}\"},{\"category\":\"boundary\",\"operation\":\"rune_count\",\"input\":\"😀\",\"expected\":\"1\",\"source\":\"${candidateEscape(spec.boundarySource)}\",\"dependencyProfile\":\"${candidateEscape(spec.boundaryDependencyProfile)}\",\"expectedMode\":\"pass\"}]"
+    let rawTests = "[{\"category\":\"positive\",\"operation\":\"contains\",\"input\":\"atom\",\"needle\":\"atom\",\"expected\":\"true\",\"source\":\"${candidateEscape(spec.positiveSource)}\",\"dependencyProfile\":\"${candidateEscape(spec.positiveDependencyProfile)}\",\"expectedMode\":\"pass\"},{\"category\":\"negative\",\"operation\":\"contains\",\"input\":\"safe\",\"needle\":\"forbidden\",\"expected\":\"false\",\"source\":\"${candidateEscape(spec.negativeSource)}\",\"dependencyProfile\":\"${candidateEscape(spec.negativeDependencyProfile)}\",\"expectedMode\":\"compile_reject\",\"expectedDiagnostic\":\"${candidateEscape(spec.negativeDiagnostic)}\"},{\"category\":\"boundary\",\"operation\":\"rune_count\",\"input\":\"😀\",\"expected\":\"1\",\"source\":\"${candidateEscape(spec.boundarySource)}\",\"dependencyProfile\":\"${candidateEscape(spec.boundaryDependencyProfile)}\",\"expectedMode\":\"pass\"}]"
+    let tests = JsonValue.fromStr(rawTests).asArray().toString()
     let canonical = candidatePart(identity)+candidatePart(spec.sourceClass)+candidatePart(spec.citation.toAsciiLower())+candidatePart(targetVersion)+candidatePart(spec.explanation)+candidatePart("true")+candidatePart(tests)
     let hash = "sha256:${teacherStableHash(canonical)}"
     "{\"atomId\":\"${candidateEscape(identity)}\",\"knowledgeFamily\":\"${candidateEscape(spec.family)}\",\"sourceClass\":\"${candidateEscape(spec.sourceClass)}\",\"citation\":\"${candidateEscape(spec.citation)}\",\"targetVersion\":\"${candidateEscape(targetVersion)}\",\"candidateHash\":\"${hash}\",\"knowledgeText\":\"${candidateEscape(spec.explanation)}\",\"example\":\"${candidateEscape(spec.example)}\",\"extractor\":{\"provider\":\"${spec.provider}\",\"model\":\"${spec.model}\",\"exitCode\":0,\"transcriptHash\":\"${spec.transcriptHash}\"},\"purificationPassed\":true,\"tests\":${tests}${provenance}}"
@@ -1473,10 +1474,12 @@ public func buildTeacherFailureKnowledgeCandidate(failure: TeacherCompletionFail
         row.evidence="failureEvidenceHash=${failure.evidenceHash}|classificationEvidenceHash=${classification.classificationEvidenceHash}"
         row.caseId=failure.caseId;row.benchmark="humaneval";row.taskText=input.explanation
         row.visibleTestExcerpt=input.example;row.compilerOutput=authorityEvidence
-        row.missingKnowledge=input.missingKnowledge;row.interfaceId=input.concept
-        row.contentFamily=input.knowledgeFamily;row.updateMechanism="failure_driven_knowledge_atom"
+        row.missingKnowledge=input.missingKnowledge
+        row.interfaceId=teacherCkbInterfaceId(input.missingKnowledge)
+        row.contentFamily=teacherCkbContentFamily(input.missingKnowledge)
+        row.updateMechanism="KU-11"
         row.targetVersion=input.targetVersion;row.citation=input.citation;row.sourceClass="official"
-        row.failureTaxonomy=failure.failureKind;row.confirmations=2
+        row.failureTaxonomy="knowledge_gap";row.confirmations=2
         let ckb=renderTeacherCkbGap(row,failure.runId,bundle,spec.transcriptHash)
         let manifestEvidence="{\"schemaVersion\":\"teacher-failure-knowledge-candidate-v1\"," +
             "\"failureEvidenceHash\":\"${failure.evidenceHash}\",\"classificationEvidenceHash\":\"${classification.classificationEvidenceHash}\"," +
@@ -1593,6 +1596,9 @@ private func teacherCkbBundleForbidden(raw:String):Bool{
 
 private func teacherPrivateArtifacts(root:String):Array<String>{try{[teacherReadUtf8File("${root}/src/solution.cj")]}catch(_:Exception){[]}}
 private func candidateForbidden(raw:String):Bool{let v=raw.toAsciiLower();v.contains("cj-humaneval-")||v.contains("canonical_solution")||v.contains("hidden_test")||v.contains("hidden assertion")||v.contains("teacher-solutions")||v.contains("/reference/")}
+private func teacherCkbPrimaryGap(value:String):String{let clean=value.trimAscii();if(clean==""){return"G-RECIPE"};clean.split(",")[0].trimAscii().toAsciiUpper()}
+private func teacherCkbInterfaceId(value:String):String{let gap=teacherCkbPrimaryGap(value);if(["G-RECIPE","G-TIMEOUT","G-EDGE"].contains(gap)){return"KI-07"};if(["G-EVALVALUE","G-EVALENTRY"].contains(gap)){return"KI-05"};if(["G-ARRAYLIST","G-STRING","G-HASHMAP","G-FLOAT64"].contains(gap)){return"KI-02"};"KI-04"}
+private func teacherCkbContentFamily(value:String):String{let gap=teacherCkbPrimaryGap(value);if(["G-RECIPE","G-TIMEOUT","G-EDGE","G-EVALVALUE","G-EVALENTRY"].contains(gap)){return"KC-05"};if(["G-ARRAYLIST","G-STRING","G-HASHMAP","G-FLOAT64"].contains(gap)){return"KC-02"};"KC-01"}
 private func candidateSafeId(v:String):Bool{v!=""&&!v.contains("/")&&!v.contains("\\")&&!v.contains("..")&&v.toRuneArray().size<=128}
 private func candidatePart(v:String):String{"${v.toArray().size}:${v}"}
 private func teacherEscapeField(v:String):String{v.replace("%","%25").replace("\t","%09").replace("\n","%0A")}

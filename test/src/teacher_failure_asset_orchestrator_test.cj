@@ -5,6 +5,7 @@ import std.collection.*
 import std.fs.*
 import std.sort.*
 import std.time.*
+import stdx.encoding.json.*
 import cangjie_teacher.*
 
 private class S2AtomExecutor <: TeacherCommandExecutor {
@@ -348,8 +349,16 @@ public class TeacherFailureAssetOrchestratorTest {
                 "${root}/workspace",executor:executor)
             @Expect(first.ok,true);@Expect(first.diagnostic,"ok");@Expect(executor.calls,Int64(8))
             @Expect(first.atomBundle.contains("\"execution\":{\"total\":3,\"passed\":3"),true)
+            let bundleObject=JsonValue.fromStr(first.atomBundle).asObject()
+            let tests=bundleObject.get("tests").getOrThrow().toString()
+            let expectedAtomHash="sha256:${teacherStableHash(s2CandidatePart(bundleObject.get("atomId").getOrThrow().asString().getValue())+s2CandidatePart(bundleObject.get("sourceClass").getOrThrow().asString().getValue().toAsciiLower())+s2CandidatePart(bundleObject.get("citation").getOrThrow().asString().getValue().toAsciiLower())+s2CandidatePart(bundleObject.get("targetVersion").getOrThrow().asString().getValue())+s2CandidatePart(bundleObject.get("knowledgeText").getOrThrow().asString().getValue())+s2CandidatePart("true")+s2CandidatePart(tests))}"
+            @Expect(bundleObject.get("candidateHash").getOrThrow().asString().getValue(),expectedAtomHash)
             @Expect(first.ckbJsonl.contains("\"schemaVersion\":\"ckb-benchmark-gap-v1\""),true)
+            @Expect(first.ckbJsonl.contains("\"failureTaxonomy\":\"knowledge_gap\""),true)
             @Expect(first.ckbJsonl.contains("\"knowledgeGapConfirmations\":2"),true)
+            @Expect(first.ckbJsonl.contains("\"interfaceId\":\"KI-04\""),true)
+            @Expect(first.ckbJsonl.contains("\"contentFamily\":\"KC-01\""),true)
+            @Expect(first.ckbJsonl.contains("\"updateMechanism\":\"KU-11\""),true)
             @Expect(first.candidate.contains("CJ-HUMANEVAL-"),false)
             @Expect(canonicalizeTeacherCkbKnowledgeAtomBundle(first.atomBundle.toArray())[1],"ok")
             _=exportTeacherFailureKnowledgeCandidate(first,root,"${root}/knowledge-export")
@@ -1364,3 +1373,5 @@ public class TeacherFailureAssetOrchestratorTest {
         @Expect(parsedCli.baseContextManifest, "none")
     }
 }
+
+private func s2CandidatePart(value:String):String{"${value.toArray().size}:${value}"}
