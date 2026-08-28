@@ -667,6 +667,32 @@ public class TeacherFailureAssetOrchestratorTest {
             @Expect(mixed.rulesCount, Int64(2))
             @Expect(mixed.rulesLineage, "humaneval_164_derived")
 
+            let legacySkillCanonical = s2CanonicalHash(["existing-skill", "1.0.0",
+                "Rune-safe review", "Review UTF-8 boundaries before rendering bounded text.",
+                "teacher_derived", "text rendering", "humaneval_164_derived",
+                "sha256:2222222222222222222222222222222222222222222222222222222222222222"])
+            let legacySkillVisible = "---\nname: existing-skill\nversion: 1.0.0\n" +
+                "source: teacher_derived\nlineage: teacher_derived\ncontent-hash: ${legacySkillCanonical}\n" +
+                "---\n\n# Rune-safe review\n\nApplicability: text rendering\n\n" +
+                "Review UTF-8 boundaries before rendering bounded text.\n"
+            let legacySkillContentHash = "sha256:${teacherStableHash(legacySkillVisible)}"
+            var legacySkills = baseSkills.replace("general_engineering", "teacher_derived")
+                .replace("\"lineage\":\"independent\"", "\"lineage\":\"humaneval_164_derived\"")
+                .replace("sha256:fc678ff9d5360559bb4455838eafaf91544a9ad42e747e6b8c453ebe7c335f14",
+                    legacySkillContentHash)
+                .replace("sha256:d6d98d37bbd4fb0afd3a9e70695fa8deddd6032110d1e1dafc67f3810b08d268",
+                    legacySkillCanonical)
+            legacySkills = legacySkills.replace(
+                "---\\nname: existing-skill\\nversion: 1.0.0\\nsource: teacher_derived\\nlineage: independent\\n" +
+                    "content-hash: ${legacySkillCanonical}\\n---\\n\\n# Rune-safe review\\n\\n" +
+                    "Applicability: text rendering\\n\\nReview UTF-8 boundaries before rendering bounded text.\\n",
+                legacySkillVisible.replace("\n", "\\n"))
+            let legacySkillPath = s2SealBaseRoot(root, "legacy-derived-skill", baseRules,
+                baseRulesVisible, 1, "independent", legacySkills, legacySkillVisible, 1,
+                "humaneval_164_derived", "humaneval_164_derived")
+            let legacyBase = loadTeacherContextBaseStateV2(root, legacySkillPath)
+            @Expect(legacyBase.skillsLineage, "humaneval_164_derived")
+
             let falsePath = "${root}/mixed-falsely-independent"
             teacherCopyTree(mixedPath, falsePath)
             var falseManifest = teacherReadUtf8File("${falsePath}/student-context-manifest.json")

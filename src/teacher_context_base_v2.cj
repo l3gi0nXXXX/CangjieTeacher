@@ -165,7 +165,14 @@ private func teacherBaseSkills(raw: String): (String, Int64, Array<TeacherContex
                 "Applicability: ${teacherBaseString(row, "applicability")}\n\n${teacherBaseString(row, "procedure")}\n"
             let lineage = teacherBaseString(row, "lineage")
             let sourceCategory = teacherBaseString(row, "sourceCategory")
-            if (!teacherArtifactSafeComponent(id) || content != rendered ||
+            let legacyRendered = "---\nname: ${id}\nversion: ${teacherBaseString(row, "version")}\n" +
+                "source: ${sourceCategory}\nlineage: ${sourceCategory}\n" +
+                "content-hash: ${candidateHash}\n---\n\n# ${teacherBaseString(row, "title")}\n\n" +
+                "Applicability: ${teacherBaseString(row, "applicability")}\n\n${teacherBaseString(row, "procedure")}\n"
+            let contentMatches = content == rendered ||
+                (sourceCategory == "teacher_derived" && lineage == "humaneval_164_derived" &&
+                    content == legacyRendered)
+            if (!teacherArtifactSafeComponent(id) || !contentMatches ||
                 skillHash != "sha256:${teacherStableHash(content)}" ||
                 !teacherBaseHash(teacherBaseString(row, "testEvidenceHash")) ||
                 candidateHash != "sha256:${teacherStableHash(canonical)}" ||
