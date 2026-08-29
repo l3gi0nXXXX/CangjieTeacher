@@ -196,11 +196,14 @@ public class TeacherFailureAssetTestExecutorTest {
 
             Directory.create(Path("${root}/workspace-structured-fallback"), recursive: true)
             let fallbackRunner = R6StudentVerifierRunner(); fallbackRunner.structuredFallbackMode = "valid"
+            fallbackRunner.exitCode = 1
             let fallbackExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
                 "${canonical}/workspace-structured-fallback", "${canonical}/completion-control.json",
                 identity, executor: fallbackRunner)
-            @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], fallbackExecutor, target)[0].passed,
-                true)
+            let fallbackResult = executeTeacherAssetFixtureBundle([s2Fixtures()[0]],
+                fallbackExecutor, target)[0]
+            @Expect(fallbackResult.passed, true)
+            @Expect(fallbackResult.exitCode, Int64(0))
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 

@@ -579,6 +579,19 @@ private func teacherStudentClaudeSolution(raw: String, model: String): String {
     catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
 }
 
+// Claude Code exits non-zero when --max-turns stops the structured-output
+// enforcement turn. Accept only the already validated, exact fallback frame;
+// every other non-zero response remains fail-closed.
+private func teacherStudentClaudeExecution(raw: String, model: String,
+    runtimeExitCode: Int64): (String, Int64) {
+    if (runtimeExitCode == 0) { return (teacherStudentClaudeSolution(raw, model), 0) }
+    try {
+        let value = JsonValue.fromStr(raw)
+        (teacherStudentStructuredOutputFallback(value, model), 0)
+    } catch (e: IllegalArgumentException) { throw e }
+    catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
+}
+
 private func teacherStudentVerifierEvidence(fixture: TeacherAssetFixture,
     target: TeacherAssetValidationTarget, actual: String, exitCode: Int64): String {
     let fields = [teacherAssetFixtureHash(fixture), target.candidateProjectionHash,
@@ -673,9 +686,6 @@ public class StudentCompletionNonHumanEvalExecutor <: TeacherAssetFixtureExecuto
             runRoot.toString(), [("HOME", runRoot.toString()),
                 ("CANGJIE_TEACHER_VALIDATION_IDENTITY", identity.identityHash)], timeoutMillis))
         if (result.timedOut) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-        if (result.exitCode != 0) {
-            throw IllegalArgumentException("candidate_test_evidence_invalid")
-        }
         let raw = if (!result.stdout.trimAscii().isEmpty()) { result.stdout.trimAscii() }
             else if (exists(Path(transcriptPath))) { teacherReadUtf8File(transcriptPath).trimAscii() }
             else { "" }
@@ -684,11 +694,13 @@ public class StudentCompletionNonHumanEvalExecutor <: TeacherAssetFixtureExecuto
             throw IllegalArgumentException("candidate_test_evidence_invalid")
         }
         try {
-            let actual = teacherStudentClaudeSolution(raw, identity.modelVersion)
-            let verifierHash = teacherStudentVerifierEvidence(fixture, target, actual, result.exitCode)
+            let (actual, effectiveExitCode) = teacherStudentClaudeExecution(raw,
+                identity.modelVersion, result.exitCode)
+            let verifierHash = teacherStudentVerifierEvidence(fixture, target, actual,
+                effectiveExitCode)
             let transcript = buildTeacherStudentValidationTranscript(fixture, target, actual,
-                verifierHash, result.exitCode)
-            (result.exitCode, actual, renderTeacherStudentValidationTranscript(transcript))
+                verifierHash, effectiveExitCode)
+            (effectiveExitCode, actual, renderTeacherStudentValidationTranscript(transcript))
         } catch (e: IllegalArgumentException) { throw e }
         catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
     }
