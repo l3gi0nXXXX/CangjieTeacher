@@ -110,6 +110,14 @@ private class S2CountingFixtureExecutor <: TeacherAssetFixtureExecutor {
     }
 }
 
+private class S2CountingGenerator <: TeacherFailureAssetGenerator {
+    public var calls: Int64 = 0
+    public func generate(request: TeacherFailureAssetGenerationRequest): String {
+        calls += 1
+        S2Generator().generate(request)
+    }
+}
+
 private class S2SizedRuleGenerator <: TeacherFailureAssetGenerator {
     private let bodyBytes: Int64
     public init(bodyBytes: Int64) { this.bodyBytes = bodyBytes }
@@ -1545,6 +1553,26 @@ public class TeacherFailureAssetOrchestratorTest {
                 "sha256:${String(Array<Rune>(64, repeat: r'4'))}", "humaneval_164_derived")
             let unusedKnowledge = TeacherFailureKnowledgeRequest("unused", "unused", atom[0], atom[1],
                 "${root}/unused", closure.protectedArtifacts)
+
+            let missingUnitList = ArrayList<TeacherAssetFixture>()
+            for (fixture in fixtures) {
+                if (fixture.kind != "unit") { missingUnitList.add(fixture) }
+            }
+            let missingUnit = missingUnitList.toArray()
+            let coverageGenerator = S2CountingGenerator()
+            let coverageExecutor = S2CountingFixtureExecutor()
+            var coverageDiagnostic = ""
+            try { _ = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                classification, classification, "fixture coverage", coverageGenerator,
+                missingUnit, fixtures, coverageExecutor, unusedKnowledge,
+                ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()), closure, base,
+                "coverage-missing-unit", "coverage-rule", "coverage-concept", "unused-skill",
+                "add", "", "add", "", root, "${root}/exports")) }
+            catch (e: Exception) { coverageDiagnostic = e.message }
+            @Expect(coverageDiagnostic, "candidate_test_category_count_invalid")
+            @Expect(coverageGenerator.calls, Int64(0))
+            @Expect(coverageExecutor.calls, Int64(0))
+            @Expect(exists(Path("${root}/exports/coverage-missing-unit")), false)
 
             let addExecutor = S2CountingFixtureExecutor()
             var addDiagnostic = ""

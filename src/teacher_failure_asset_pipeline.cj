@@ -126,6 +126,27 @@ private func teacherPipelineAllPassed(values: Array<TeacherAssetFixtureExecution
     true
 }
 
+// Reject incomplete fixture bundles before any generation or validation provider is invoked.
+// The exported candidate reader requires rule-local evidence for every category and at least
+// three independent generalization fixtures, so the writer must enforce the same contract.
+private func validateTeacherPipelineFixtureCoverage(lane: String,
+    fixtures: Array<TeacherAssetFixture>): Unit {
+    var unit: Int64 = 0; var positive: Int64 = 0; var negative: Int64 = 0
+    var boundary: Int64 = 0; var generalization: Int64 = 0
+    for (fixture in fixtures) {
+        if (fixture.kind == "unit") { unit += 1 }
+        else if (fixture.kind == "positive") { positive += 1 }
+        else if (fixture.kind == "negative") { negative += 1 }
+        else if (fixture.kind == "boundary") { boundary += 1 }
+        else if (fixture.kind == "generalization" &&
+            fixture.sourceClass == "non_humaneval_experiment") { generalization += 1 }
+    }
+    if ((lane == "rules" && unit < 1) || positive < 1 || negative < 1 || boundary < 1 ||
+        generalization < 3) {
+        throw IllegalArgumentException("candidate_test_category_count_invalid")
+    }
+}
+
 // Candidate projection construction uses only fixture inputs and expected public evidence.
 // These provisional rows are never exported; real execution must reproduce the same evidence
 // under the resulting exact student-visible projection before the candidate is rebuilt.
@@ -192,6 +213,12 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         sourceClosure.manifest.sourceKind != "completion_failures") {
         throw IllegalArgumentException("failure_classification_binding_mismatch")
     }
+    if (classification.rulesEligible) {
+        validateTeacherPipelineFixtureCoverage("rules", request.ruleFixtures)
+    }
+    if (classification.skillEligible) {
+        validateTeacherPipelineFixtureCoverage("skills", request.skillFixtures)
+    }
     let proposals = generateTeacherFailureAssetProposals(classification, request.gapDescription,
         request.generator)
     if (classifyTeacherAssetOutputKind(classification) == "none") {
@@ -236,7 +263,7 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
             teacherPipelineValidationTarget("rules", projectedVisible, request.base.compositeHash,
                 request.fixtureExecutor))
         if (!teacherPipelineAllPassed(executions)) {
-            throw IllegalArgumentException("candidate_test_evidence_invalid")
+            throw IllegalArgumentException("candidate_rules_execution_invalid")
         }
         let candidate = buildTeacherRuleCandidate(classification, request.ruleId, request.ruleConceptId,
             proposal.title, proposal.content, proposal.trigger, proposal.scope, proposal.priority,
@@ -249,7 +276,7 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         let fragment = String(single.toRuneArray()["# Student Rules\n".toRuneArray().size..])
         let visible = teacherContextAssetProjection("rules", applyTeacherContextAssetOperation(
             request.base.rulesAssets, operation, fragment, priority: candidate.priority))
-        if (visible != projectedVisible) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
+        if (visible != projectedVisible) { throw IllegalArgumentException("candidate_rules_projection_invalid") }
         rules = TeacherContextLaneV2(true, "sha256:${teacherStableHash(visible)}",
             teacherContextLaneTreeHashV2(files), request.base.rulesAssets.size +
                 if (request.ruleOperation == "add") { 1 } else { 0 },
@@ -272,7 +299,7 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
             teacherPipelineValidationTarget("skills", projectedVisible, request.base.compositeHash,
                 request.fixtureExecutor))
         if (!teacherPipelineAllPassed(executions)) {
-            throw IllegalArgumentException("candidate_test_evidence_invalid")
+            throw IllegalArgumentException("candidate_skills_execution_invalid")
         }
         let candidate = buildTeacherSkillCandidateFromFailureAsset(request.failure, classification,
             proposal, executions, request.skillId)
@@ -282,7 +309,7 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         let files = teacherSkillCandidateArtifactFiles(candidate, operation, executions: executions)
         let visible = teacherContextAssetProjection("skills", applyTeacherContextAssetOperation(
             request.base.skillsAssets, operation, renderCandidateSkillExport(candidate)))
-        if (visible != projectedVisible) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
+        if (visible != projectedVisible) { throw IllegalArgumentException("candidate_skills_projection_invalid") }
         skills = TeacherContextLaneV2(true, "sha256:${teacherStableHash(visible)}",
             teacherContextLaneTreeHashV2(files), request.base.skillsAssets.size +
                 if (request.skillOperation == "add") { 1 } else { 0 },
@@ -338,6 +365,8 @@ public func buildTeacherIndependentContextSeed(request: TeacherIndependentSeedRe
         request.ruleProposal.content == request.skillProposal.content) {
         throw IllegalArgumentException("candidate_lane_lineage_invalid")
     }
+    validateTeacherPipelineFixtureCoverage("rules", request.ruleFixtures)
+    validateTeacherPipelineFixtureCoverage("skills", request.skillFixtures)
     let validation = if (request.fixtureExecutor.executorKind() == "fake_contract") {
         "scaffold_contract"
     } else if (request.fixtureExecutor.executorKind() == "student_completion_non_humaneval") {
