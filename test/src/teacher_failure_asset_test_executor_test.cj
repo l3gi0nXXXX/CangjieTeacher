@@ -279,11 +279,11 @@ public class TeacherFailureAssetTestExecutorTest {
             let nonzeroExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
                 "${canonical}/workspace-nonzero", "${canonical}/completion-control.json",
                 identity, executor: nonzeroRunner)
-            var nonzero = ""
-            try { _ = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], nonzeroExecutor,
-                buildTeacherAssetValidationTarget("rules", "nonzero-bound", "none", identity)) }
-            catch (e: Exception) { nonzero = e.message }
-            @Expect(nonzero, "candidate_test_evidence_invalid")
+            let nonzeroResult = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], nonzeroExecutor,
+                buildTeacherAssetValidationTarget("rules", "nonzero-bound", "none", identity))[0]
+            @Expect(nonzeroResult.passed, true)
+            @Expect(nonzeroResult.actualEvidence, "positive_passed")
+            @Expect(nonzeroResult.exitCode, Int64(0))
 
             Directory.create(Path("${root}/workspace-malformed"), recursive: true)
             let malformedRunner = R6StudentVerifierRunner(); malformedRunner.malformed = true

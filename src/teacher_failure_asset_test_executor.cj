@@ -579,17 +579,12 @@ private func teacherStudentClaudeSolution(raw: String, model: String): String {
     catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
 }
 
-// Claude Code exits non-zero when --max-turns stops the structured-output
-// enforcement turn. Accept only the already validated, exact fallback frame;
-// every other non-zero response remains fail-closed.
+// Claude Code can exit non-zero after emitting either a complete success frame or
+// the exact max-turns fallback frame. The strict response parser validates both
+// forms; only a fully validated response is normalized to a successful execution.
 private func teacherStudentClaudeExecution(raw: String, model: String,
     runtimeExitCode: Int64): (String, Int64) {
-    if (runtimeExitCode == 0) { return (teacherStudentClaudeSolution(raw, model), 0) }
-    try {
-        let value = JsonValue.fromStr(raw)
-        (teacherStudentStructuredOutputFallback(value, model), 0)
-    } catch (e: IllegalArgumentException) { throw e }
-    catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
+    (teacherStudentClaudeSolution(raw, model), 0)
 }
 
 private func teacherStudentVerifierEvidence(fixture: TeacherAssetFixture,
