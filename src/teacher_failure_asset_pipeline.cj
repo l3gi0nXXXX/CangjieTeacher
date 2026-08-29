@@ -168,6 +168,16 @@ private func teacherPipelineClassificationHash(first: TeacherFailureAssetClassif
     "sha256:${teacherStableHash(inventory)}"
 }
 
+public func validateTeacherFailureAssetLaneBudget(lane: String,
+    assets: Array<TeacherContextBaseAssetIdentity>, visible: String): Unit {
+    let byteLimit = if (lane == "rules") { Int64(8192) } else if (lane == "skills") {
+        Int64(24576)
+    } else { throw IllegalArgumentException("candidate_lane_budget_exceeded") }
+    if (assets.size > 16 || visible.toArray().size > byteLimit) {
+        throw IllegalArgumentException("candidate_lane_budget_exceeded")
+    }
+}
+
 public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2): TeacherFailureAssetsBuildResult {
     if (request.base.compositeHash == "none" || !teacherArtifactSafeComponent(request.candidateSetId) ||
         request.base.baseInputRoot.isEmpty() || request.base.baseRoot.isEmpty() ||
@@ -218,8 +228,10 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
             request.base.rulesAssets)
         let projectedSingle = renderTeacherAgentsMarkdown([projected])
         let projectedFragment = String(projectedSingle.toRuneArray()["# Student Rules\n".toRuneArray().size..])
-        let projectedVisible = teacherContextAssetProjection("rules", applyTeacherContextAssetOperation(
-            request.base.rulesAssets, projectedOperation, projectedFragment, priority: projected.priority))
+        let projectedAssets = applyTeacherContextAssetOperation(request.base.rulesAssets,
+            projectedOperation, projectedFragment, priority: projected.priority)
+        let projectedVisible = teacherContextAssetProjection("rules", projectedAssets)
+        validateTeacherFailureAssetLaneBudget("rules", projectedAssets, projectedVisible)
         let executions = executeTeacherAssetFixtureBundle(request.ruleFixtures, request.fixtureExecutor,
             teacherPipelineValidationTarget("rules", projectedVisible, request.base.compositeHash,
                 request.fixtureExecutor))
@@ -252,8 +264,10 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         let projectedOperation = buildTeacherContextAssetOperation("skills", projected.skillId,
             request.skillOperation, request.skillExpectedOldHash, projected.contentHash,
             request.base.skillsAssets)
-        let projectedVisible = teacherContextAssetProjection("skills", applyTeacherContextAssetOperation(
-            request.base.skillsAssets, projectedOperation, renderCandidateSkillExport(projected)))
+        let projectedAssets = applyTeacherContextAssetOperation(request.base.skillsAssets,
+            projectedOperation, renderCandidateSkillExport(projected))
+        let projectedVisible = teacherContextAssetProjection("skills", projectedAssets)
+        validateTeacherFailureAssetLaneBudget("skills", projectedAssets, projectedVisible)
         let executions = executeTeacherAssetFixtureBundle(request.skillFixtures, request.fixtureExecutor,
             teacherPipelineValidationTarget("skills", projectedVisible, request.base.compositeHash,
                 request.fixtureExecutor))

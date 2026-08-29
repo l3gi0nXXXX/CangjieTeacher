@@ -96,6 +96,34 @@ private class S2CanonicalTranscriptFixtureExecutor <: TeacherAssetFixtureExecuto
     }
 }
 
+private class S2CountingFixtureExecutor <: TeacherAssetFixtureExecutor {
+    public var calls: Int64 = 0
+    private let delegate = S2CanonicalTranscriptFixtureExecutor()
+    public func executorKind(): String { delegate.executorKind() }
+    public func providerIdentityHash(): String { delegate.providerIdentityHash() }
+    public func modelVersion(): String { delegate.modelVersion() }
+    public func validationIdentity(): TeacherValidationIdentity { delegate.validationIdentity() }
+    public func execute(target: TeacherAssetValidationTarget,
+        fixture: TeacherAssetFixture): (Int64, String, String) {
+        calls += 1
+        delegate.execute(target, fixture)
+    }
+}
+
+private class S2SizedRuleGenerator <: TeacherFailureAssetGenerator {
+    private let bodyBytes: Int64
+    public init(bodyBytes: Int64) { this.bodyBytes = bodyBytes }
+    public func generate(request: TeacherFailureAssetGenerationRequest): String {
+        let body = String(Array<Rune>(bodyBytes, repeat: r'x'))
+        let evidence = "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\"," +
+            "\"lane\":\"${request.lane}\",\"title\":\"Budget delta\",\"content\":\"${body}\"," +
+            "\"trigger\":\"budget\",\"scope\":\"global\",\"priority\":100}"
+        renderTeacherFailureAssetGenerationResponse(TeacherFailureAssetGenerationResponse(
+            request.lane, "Budget delta", body, "budget", "global", 100,
+            "sha256:${teacherStableHash(evidence)}"))
+    }
+}
+
 private class R6CandidateAwareFixtureExecutor <: TeacherAssetFixtureExecutor {
     private let identity: TeacherValidationIdentity
     public let lanes = ArrayList<String>()
@@ -160,6 +188,55 @@ private func s2ReplaceRequired(raw: String, original: String, replacement: Strin
 private func s2CanonicalHash(fields: Array<String>): String {
     let evidence = teacherJoin(fields.map({field: String => "${field.toArray().size}:${field}"}), "")
     "sha256:${teacherStableHash(evidence)}"
+}
+
+private func s2TestJsonEscape(value: String): String {
+    value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+        .replace("\r", "\\r").replace("\t", "\\t")
+}
+
+private func s2RuleBundleRow(candidate: TeacherRuleCandidate): String {
+    let single = renderTeacherAgentsMarkdown([candidate])
+    let headerSize = "# Student Rules\n".toRuneArray().size
+    let content = String(single.toRuneArray()[headerSize..])
+    renderTeacherRuleCandidateManifest(candidate).replace(
+        ",\"canonicalHash\":", ",\"contentHash\":\"sha256:${teacherStableHash(content)}\"," +
+            "\"canonicalHash\":").replace("}",
+        ",\"content\":\"${s2TestJsonEscape(content)}\"}")
+}
+
+private func s2RulesBundle(candidates: Array<TeacherRuleCandidate>, visible: String): String {
+    let rows = candidates.map({candidate: TeacherRuleCandidate => s2RuleBundleRow(candidate)})
+    let raw = "{\"schemaVersion\":\"ckb-student-rules-bundle-v1\"," +
+        "\"rulesVersion\":\"synthetic-rules-v1\",\"ruleCount\":${candidates.size}," +
+        "\"contentBytes\":${visible.toArray().size},\"rules\":[${teacherJoin(rows, ",")}]," +
+        "\"canonicalHash\":\"sha256:${String(Array<Rune>(64, repeat: r'0'))}\"}"
+    s2ResealTrailingHash(raw, ",\"canonicalHash\":\"")[0]
+}
+
+private func s2BudgetRulesBase(root: String): String {
+    let sourceHash = "sha256:${String(Array<Rune>(64, repeat: r'a'))}"
+    let first = buildTeacherIndependentRuleCandidate("base-a", "base-a-concept", "Base A",
+        String(Array<Rune>(3900, repeat: r'a')), "review", "global", 100, sourceHash,
+        TeacherRuleTestBundle(executeTeacherAssetFixtureBundle(s2FullFixtures("base-a"),
+            FakeTeacherAssetFixtureExecutor())))
+    let seedSecond = buildTeacherIndependentRuleCandidate("base-b", "base-b-concept", "Base B",
+        "b", "review", "global", 99, sourceHash,
+        TeacherRuleTestBundle(executeTeacherAssetFixtureBundle(s2FullFixtures("base-b"),
+            FakeTeacherAssetFixtureExecutor())))
+    let seedBytes = renderTeacherAgentsMarkdown([first, seedSecond]).toArray().size
+    let secondBodyBytes = Int64(7916) - seedBytes + 1
+    let second = buildTeacherIndependentRuleCandidate("base-b", "base-b-concept", "Base B",
+        String(Array<Rune>(secondBodyBytes, repeat: r'b')), "review", "global", 99, sourceHash,
+        TeacherRuleTestBundle(executeTeacherAssetFixtureBundle(s2FullFixtures("base-b-final"),
+            FakeTeacherAssetFixtureExecutor())))
+    let visible = renderTeacherAgentsMarkdown([first, second])
+    if (visible.toArray().size != 7916) { throw IllegalArgumentException("test_fixture_invalid") }
+    s2SealBaseRoot(root, "budget-base", s2RulesBundle([first, second], visible), visible, 2,
+        "independent", teacherReadUtf8File(
+            "fixtures/failure_assets_e2e/base-context/student-skills.json"),
+        teacherReadUtf8File("fixtures/failure_assets_e2e/base-context/student-skills.prompt.md"),
+        1, "independent", "independent")
 }
 
 private func s2SealBaseRoot(root: String, caseName: String,
@@ -1411,10 +1488,126 @@ public class TeacherFailureAssetOrchestratorTest {
         catch (e: Exception) { disagreement = e.message }
         @Expect(disagreement, "classification_requires_review")
 
+        // T-OPS-CLI-DEFAULT/T-OPS-CLI-EXPLICIT: defaults preserve add semantics while
+        // trusted explicit operation metadata is carried without provider inference.
+        let defaultOps = parseTeacherCliOptions(["failure-assets-build"])
+        @Expect(defaultOps.ruleOperation, "add")
+        @Expect(defaultOps.ruleExpectedOldHash, "")
+        @Expect(defaultOps.skillOperation, "add")
+        @Expect(defaultOps.skillExpectedOldHash, "")
+        let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'a'))}"
+        let explicitOps = parseTeacherCliOptions(["failure-assets-build",
+            "--rule-asset-id", "existing-rule", "--rule-operation", "replace",
+            "--rule-expected-old-hash", oldHash,
+            "--skill-asset-id", "existing-skill", "--skill-operation", "replace",
+            "--skill-expected-old-hash", oldHash])
+        @Expect(explicitOps.ruleAssetId, "existing-rule")
+        @Expect(explicitOps.ruleOperation, "replace")
+        @Expect(explicitOps.ruleExpectedOldHash, oldHash)
+        @Expect(explicitOps.skillAssetId, "existing-skill")
+        @Expect(explicitOps.skillOperation, "replace")
+        @Expect(explicitOps.skillExpectedOldHash, oldHash)
+
         let parsedCli = parseTeacherCliOptions(["failure-assets-build", "--failure", "failure.json",
             "--expected-hash", "abc", "--base-context-manifest", "none", "--output-root", "out"])
         @Expect(parsedCli.failurePath, "failure.json")
         @Expect(parsedCli.baseContextManifest, "none")
+    }
+
+    // T-BUDGET-RULE-ADD-OVER/T-OPS-REPLACE-STALE/T-BUDGET-RULE-REPLACE-OK:
+    // final base-aware projection is gated before fixture/model validation and publication.
+    @TestCase public func failureAssetOperationsEnforceBaseAwareBudgetBeforeValidation(): Unit {
+        let failure = parseTeacherCompletionFailureInput(teacherReadUtf8File(
+            "fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
+        let classification = s2InternalClassification(
+            "rules_gap", false, false, true, "missing_global_invariant")
+        let source = buildTeacherContextSourceManifest("completion_failures",
+            ["sha256:${failure.evidenceHash}"])
+        let root = "/tmp/teacher-budget-operations-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/exports"), recursive: true)
+            Directory.create(Path("${root}/source/sources"), recursive: true)
+            Directory.create(Path("${root}/protected"), recursive: true)
+            _ = teacherAtomicWrite("${root}/source/source-manifest.json",
+                renderTeacherContextSourceManifest(source) + "\n")
+            _ = teacherAtomicWrite("${root}/source/sources/completion-failure.json",
+                renderTeacherCompletionFailureInput(failure) + "\n")
+            _ = teacherAtomicWrite("${root}/protected/completion-failure.json",
+                renderTeacherCompletionFailureInput(failure) + "\n")
+            let closure = loadTeacherContextSourceClosure(root, "${root}/source", "${root}/protected")
+            let basePath = s2BudgetRulesBase(root)
+            let base = loadTeacherContextBaseStateV2(root, basePath)
+            @Expect(base.rulesVisible.toArray().size, Int64(7916))
+            let deltaOverhead = "\n## Budget delta\n\n\n\nTrigger: budget\nScope: global\n".toArray().size
+            let generator = S2SizedRuleGenerator(Int64(1345) - deltaOverhead)
+            let fixtures = s2FullFixtures("budget-rule")
+            let atom = s2AtomBundle(
+                "sha256:${String(Array<Rune>(64, repeat: r'4'))}", "humaneval_164_derived")
+            let unusedKnowledge = TeacherFailureKnowledgeRequest("unused", "unused", atom[0], atom[1],
+                "${root}/unused", closure.protectedArtifacts)
+
+            let addExecutor = S2CountingFixtureExecutor()
+            var addDiagnostic = ""
+            try { _ = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                classification, classification, "base-aware budget", generator, fixtures, fixtures,
+                addExecutor, unusedKnowledge, ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()),
+                closure, base, "budget-add-over", "new-budget-rule", "new-budget-concept",
+                "unused-skill", "add", "", "add", "", root, "${root}/exports")) }
+            catch (e: Exception) { addDiagnostic = e.message }
+            @Expect(addDiagnostic, "candidate_lane_budget_exceeded")
+            @Expect(addExecutor.calls, Int64(0))
+            @Expect(exists(Path("${root}/exports/budget-add-over")), false)
+
+            let staleExecutor = S2CountingFixtureExecutor()
+            var staleDiagnostic = ""
+            try { _ = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                classification, classification, "base-aware budget", generator, fixtures, fixtures,
+                staleExecutor, unusedKnowledge, ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()),
+                closure, base, "budget-replace-stale", "base-a", "replacement-concept",
+                "unused-skill", "replace",
+                "sha256:${String(Array<Rune>(64, repeat: r'f'))}", "add", "",
+                root, "${root}/exports")) }
+            catch (e: Exception) { staleDiagnostic = e.message }
+            @Expect(staleDiagnostic, "candidate_replace_hash_mismatch")
+            @Expect(staleExecutor.calls, Int64(0))
+            @Expect(exists(Path("${root}/exports/budget-replace-stale")), false)
+
+            var baseAHash = ""
+            for (asset in base.rulesAssets) { if (asset.assetId == "base-a") { baseAHash = asset.hash } }
+            let replaceExecutor = S2CountingFixtureExecutor()
+            let replaced = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                classification, classification, "base-aware budget", generator, fixtures, fixtures,
+                replaceExecutor, unusedKnowledge, ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()),
+                closure, base, "budget-replace-ok", "base-a", "replacement-concept",
+                "unused-skill", "replace", baseAHash, "add", "",
+                root, "${root}/exports"))
+            match (replaced.candidateSetV2) {
+                case Some(candidate) =>
+                    @Expect(candidate.rules.count, Int64(2))
+                    @Expect(candidate.rules.visibleContent.toArray().size <= 8192, true)
+                case None => @Expect(true, false)
+            }
+            @Expect(replaceExecutor.calls, fixtures.size)
+            @Expect(exists(Path("${root}/exports/budget-replace-ok")), true)
+
+            let identities = ArrayList<TeacherContextBaseAssetIdentity>()
+            let identityHash = "sha256:${String(Array<Rune>(64, repeat: r'b'))}"
+            for (i in 0..17) { identities.add(TeacherContextBaseAssetIdentity(
+                "asset-${i}", identityHash, content: "x")) }
+            var countDiagnostic = ""
+            try { validateTeacherFailureAssetLaneBudget("skills", identities.toArray(), "x") }
+            catch (e: Exception) { countDiagnostic = e.message }
+            @Expect(countDiagnostic, "candidate_lane_budget_exceeded")
+            var skillBudgetDiagnostic = ""
+            try { validateTeacherFailureAssetLaneBudget("skills", [identities[0]],
+                String(Array<Rune>(24577, repeat: r'x'))) }
+            catch (e: Exception) { skillBudgetDiagnostic = e.message }
+            @Expect(skillBudgetDiagnostic, "candidate_lane_budget_exceeded")
+            validateTeacherFailureAssetLaneBudget("rules", [identities[0]],
+                String(Array<Rune>(8192, repeat: r'x')))
+            validateTeacherFailureAssetLaneBudget("skills", [identities[0]],
+                String(Array<Rune>(24576, repeat: r'x')))
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 }
 
