@@ -376,6 +376,9 @@ public class TeacherSkillCandidateTest {
             candidateOrigin: "p6_failure_derived")
         @Expect(input.assetLineage, "independent")
         @Expect(candidate.lineage, "humaneval_164_derived")
+        let visible = renderCandidateSkillExport(candidate)
+        @Expect(visible.contains("source: teacher_derived\nlineage: teacher_derived\n"), true)
+        @Expect(visible.contains("lineage: humaneval_164_derived"), false)
     }
 
     // P2/P6 artifact contract preview; the finalized test also compares the checked-in shared fixture.

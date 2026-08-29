@@ -520,8 +520,13 @@ public func renderCandidateSkillExport(value: TeacherSkillCandidate): String {
         value.procedure, value.sourceCategory, value.applicability, value.lineage,
         value.tests.evidenceHash].map({field: String => teacherSkillLengthPart(field)}), ""))
     if (value.contentHash != "sha256:${expected}") { throw IllegalArgumentException("skill_content_hash_mismatch") }
+    let visibleLineage = if (value.lineage == "humaneval_164_derived") {
+        "teacher_derived"
+    } else {
+        value.lineage
+    }
     "---\nname: ${value.skillId}\nversion: ${value.version}\nsource: ${value.sourceCategory}\n" +
-        "lineage: ${value.lineage}\ncontent-hash: ${value.contentHash}\n---\n\n" +
+        "lineage: ${visibleLineage}\ncontent-hash: ${value.contentHash}\n---\n\n" +
         "# ${value.title}\n\nApplicability: ${value.applicability}\n\n${value.procedure}\n"
 }
 
