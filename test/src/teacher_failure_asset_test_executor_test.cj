@@ -48,6 +48,7 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
     public var trailingAfterTerminal = false
     public var invalidNestedEvidence = false
     public var nestedEvidence = false
+    public var structuredFallbackMode = ""
     public var streamPaddingSize: Int64 = 0
     public var exitCode: Int64 = 0
     public func execute(spec: TeacherStudentRuntimeSpec): TeacherStudentRuntimeResult {
@@ -67,7 +68,22 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
             "\"modelUsage\":{\"gpt-5.6-sol\":{}},\"structured_output\":${structured}}"
         let padding = String(Array<Rune>(streamPaddingSize, repeat: r'x'))
         let initEvent = "{\"type\":\"system\",\"subtype\":\"init\",\"padding\":\"${padding}\"}"
-        let output = if (malformed) { "{malformed" }
+        let fallbackText = "StructuredOutput<arg_key>solution_cj</arg_key><arg_value>positive_passed</arg_value>"
+        let fallbackContent = if (structuredFallbackMode == "duplicate") {
+            "[{\"type\":\"text\",\"text\":\"${fallbackText}\"},{\"type\":\"text\",\"text\":\"${fallbackText}\"}]"
+        } else if (structuredFallbackMode == "extra") {
+            "[{\"type\":\"text\",\"text\":\"prefix ${fallbackText}\"}]"
+        } else if (structuredFallbackMode == "tool") {
+            "[{\"type\":\"tool_use\",\"name\":\"StructuredOutput\"}]"
+        } else { "[{\"type\":\"text\",\"text\":\"${fallbackText}\"}]" }
+        let fallback = "[{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"" +
+            if (structuredFallbackMode == "wrong-model") { "other-model" } else { "gpt-5.6-sol" } +
+            "\",\"tools\":[\"StructuredOutput\"]},{\"type\":\"assistant\",\"message\":{" +
+            "\"content\":${fallbackContent}}},{\"type\":\"result\",\"subtype\":\"" +
+            if (structuredFallbackMode == "wrong-subtype") { "error_during_execution" } else { "error_max_turns" } +
+            "\",\"is_error\":true}]"
+        let output = if (!structuredFallbackMode.isEmpty()) { fallback }
+            else if (malformed) { "{malformed" }
             else if (duplicateTerminal) { "[${initEvent},${envelope},${envelope}]" }
             else if (trailingAfterTerminal) { "[${initEvent},${envelope},${initEvent}]" }
             else if (streamArray) { "[${initEvent},${envelope}]" }
@@ -177,6 +193,14 @@ public class TeacherFailureAssetTestExecutorTest {
                 "${canonical}/workspace-nested", "${canonical}/completion-control.json",
                 identity, executor: nestedRunner)
             @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], nestedExecutor, target)[0].passed, true)
+
+            Directory.create(Path("${root}/workspace-structured-fallback"), recursive: true)
+            let fallbackRunner = R6StudentVerifierRunner(); fallbackRunner.structuredFallbackMode = "valid"
+            let fallbackExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                "${canonical}/workspace-structured-fallback", "${canonical}/completion-control.json",
+                identity, executor: fallbackRunner)
+            @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], fallbackExecutor, target)[0].passed,
+                true)
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 
@@ -324,6 +348,23 @@ public class TeacherFailureAssetTestExecutorTest {
                 buildTeacherAssetValidationTarget("rules", "invalid-nested", "none", identity)) }
             catch (e: Exception) { nested = e.message }
             @Expect(nested, "candidate_test_evidence_invalid")
+
+            for ((mode, expected) in [("duplicate", "candidate_test_evidence_invalid"),
+                ("extra", "candidate_test_evidence_invalid"),
+                ("tool", "candidate_test_evidence_invalid"),
+                ("wrong-subtype", "candidate_test_evidence_invalid"),
+                ("wrong-model", "student_validation_identity_mismatch")]) {
+                Directory.create(Path("${root}/workspace-fallback-${mode}"), recursive: true)
+                let fallbackRunner = R6StudentVerifierRunner(); fallbackRunner.structuredFallbackMode = mode
+                let fallbackExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                    "${canonical}/workspace-fallback-${mode}", "${canonical}/completion-control.json",
+                    identity, executor: fallbackRunner)
+                var fallbackDiagnostic = ""
+                try { _ = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], fallbackExecutor,
+                    buildTeacherAssetValidationTarget("rules", "fallback-${mode}", "none", identity)) }
+                catch (e: Exception) { fallbackDiagnostic = e.message }
+                @Expect(fallbackDiagnostic, expected)
+            }
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 
