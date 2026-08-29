@@ -767,7 +767,7 @@ private func teacherV2DeriveLane(name: String, files: Array<TeacherArtifactFile>
             let candidateContentHash = "sha256:${teacherStableHash(candidateCanonical)}"
             let expectedSkill = "---\nname: ${id}\nversion: ${teacherV2String(candidate, "version")}\n" +
                 "source: ${teacherV2String(candidate, "sourceCategory")}\n" +
-                "lineage: ${teacherV2String(candidate, "lineage")}\n" +
+                "lineage: ${teacherSkillVisibleLineage(teacherV2String(candidate, "lineage"))}\n" +
                 "content-hash: ${candidateContentHash}\n---\n\n" +
                 "# ${teacherV2String(candidate, "title")}\n\n" +
                 "Applicability: ${teacherV2String(candidate, "applicability")}\n\n" +

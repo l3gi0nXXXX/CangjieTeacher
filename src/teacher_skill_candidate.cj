@@ -512,6 +512,12 @@ public func buildTeacherIndependentSkillCandidate(skillId: String,
         "sha256:${teacherStableHash(canonical)}", boundTests)
 }
 
+public func teacherSkillVisibleLineage(lineage: String): String {
+    if (lineage == "independent") { return lineage }
+    if (lineage == "humaneval_164_derived") { return "teacher_derived" }
+    throw IllegalArgumentException("skill_source_lineage_invalid")
+}
+
 public func renderCandidateSkillExport(value: TeacherSkillCandidate): String {
     if (!value.contentHash.startsWith("sha256:") || value.tests.fixtures.size < 3) {
         throw IllegalArgumentException("invalid_teacher_skill_candidate")
@@ -520,11 +526,7 @@ public func renderCandidateSkillExport(value: TeacherSkillCandidate): String {
         value.procedure, value.sourceCategory, value.applicability, value.lineage,
         value.tests.evidenceHash].map({field: String => teacherSkillLengthPart(field)}), ""))
     if (value.contentHash != "sha256:${expected}") { throw IllegalArgumentException("skill_content_hash_mismatch") }
-    let visibleLineage = if (value.lineage == "humaneval_164_derived") {
-        "teacher_derived"
-    } else {
-        value.lineage
-    }
+    let visibleLineage = teacherSkillVisibleLineage(value.lineage)
     "---\nname: ${value.skillId}\nversion: ${value.version}\nsource: ${value.sourceCategory}\n" +
         "lineage: ${visibleLineage}\ncontent-hash: ${value.contentHash}\n---\n\n" +
         "# ${value.title}\n\nApplicability: ${value.applicability}\n\n${value.procedure}\n"

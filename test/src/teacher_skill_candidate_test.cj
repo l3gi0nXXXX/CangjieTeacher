@@ -379,6 +379,13 @@ public class TeacherSkillCandidateTest {
         let visible = renderCandidateSkillExport(candidate)
         @Expect(visible.contains("source: teacher_derived\nlineage: teacher_derived\n"), true)
         @Expect(visible.contains("lineage: humaneval_164_derived"), false)
+        @Expect(teacherSkillVisibleLineage("independent"), "independent")
+        var invalidLineageRejected = false
+        try { _ = teacherSkillVisibleLineage("unknown") }
+        catch (e: IllegalArgumentException) {
+            invalidLineageRejected = e.message == "skill_source_lineage_invalid"
+        }
+        @Expect(invalidLineageRejected, true)
     }
 
     // P2/P6 artifact contract preview; the finalized test also compares the checked-in shared fixture.
