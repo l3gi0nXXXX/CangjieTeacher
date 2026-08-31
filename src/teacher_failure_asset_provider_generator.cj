@@ -135,7 +135,6 @@ private func failureGeneratorSealResponse(raw: String, expectedLane: String): St
             "\"title\":\"${failureGeneratorEscape(title)}\",\"content\":\"${failureGeneratorEscape(content)}\"," +
             "\"trigger\":\"${failureGeneratorEscape(trigger)}\",\"scope\":\"${failureGeneratorEscape(scope)}\"," +
             "\"priority\":${priority}}"
-        if (raw != evidence) { throw IllegalArgumentException("response_contract_invalid") }
         let sealed = TeacherFailureAssetGenerationResponse(lane, title, content, trigger, scope,
             priority, "sha256:${teacherStableHash(evidence)}")
         let canonical = renderTeacherFailureAssetGenerationResponse(sealed)

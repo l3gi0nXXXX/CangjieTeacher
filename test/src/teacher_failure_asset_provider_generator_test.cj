@@ -30,6 +30,8 @@ private class FailureGeneratorFakeExecutor <: TeacherCommandExecutor {
         let body = match (mode) {
             case "malformed" => "{"
             case "forbidden" => valid.replace("General 中文🙂", "hidden_test answer")
+            case "noncanonical_whitespace" => valid.replace("\"scope\":\"Cangjie engineering\",",
+                "\"scope\":\"Cangjie engineering\" ,")
             case "untrusted_hash" => String(valid.toRuneArray()[..valid.toRuneArray().size - 1]) +
                 ",\"proposalHash\":\"sha256:${String(Array<Rune>(64, repeat: r'0'))}\"}"
             case _ => valid
@@ -41,6 +43,19 @@ private class FailureGeneratorFakeExecutor <: TeacherCommandExecutor {
 
 @Test
 public class TeacherFailureAssetProviderGeneratorTest {
+    @TestCase public func providerGeneratorCanonicalizesValidStructuredJsonWhitespace(): Unit {
+        let fixture = failureGeneratorFixture("noncanonical-whitespace", "skill")
+        try {
+            let result = executeTeacherFailureAssetProviderGenerator(fixture.args,
+                executor: FailureGeneratorFakeExecutor(mode: "noncanonical_whitespace"),
+                codexExecutable: "/fake/codex", timeoutMillis: 1000)
+            @Expect(result.ok, true); @Expect(result.diagnostic, "ok")
+            let raw = teacherReadUtf8File(fixture.output)
+            @Expect(raw.contains("engineering\" ,"), false)
+            @Expect(parseTeacherFailureAssetGenerationResponse(raw.trimAscii()).lane, "skill")
+        } finally { failureGeneratorRemove(fixture.root) }
+    }
+
     @TestCase public func providerGeneratorPinsCodexAndSealsAllThreeLanes(): Unit {
         for (lane in ["knowledge", "skill", "rules"]) {
             let fixture = failureGeneratorFixture("valid-${lane}", lane)
