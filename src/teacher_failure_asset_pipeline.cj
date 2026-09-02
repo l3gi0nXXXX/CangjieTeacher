@@ -191,10 +191,8 @@ private func teacherPipelineClassificationHash(first: TeacherFailureAssetClassif
 
 public func validateTeacherFailureAssetLaneBudget(lane: String,
     assets: Array<TeacherContextBaseAssetIdentity>, visible: String): Unit {
-    let byteLimit = if (lane == "rules") { Int64(8192) } else if (lane == "skills") {
-        Int64(24576)
-    } else { throw IllegalArgumentException("candidate_lane_budget_exceeded") }
-    if (assets.size > 16 || visible.toArray().size > byteLimit) {
+    if (!["rules", "skills"].contains(lane) || assets.size > 16 ||
+        (lane == "skills" && visible.toArray().size > 24576)) {
         throw IllegalArgumentException("candidate_lane_budget_exceeded")
     }
 }

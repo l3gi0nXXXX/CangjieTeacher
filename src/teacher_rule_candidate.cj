@@ -142,7 +142,6 @@ public func renderTeacherAgentsMarkdown(values: Array<TeacherRuleCandidate>): St
                 out += "\n## ${value.title}\n\n${value.body}\n\nTrigger: ${value.trigger}\nScope: ${value.scope}\n"
         }
     }
-    if (out.toArray().size > 8192) { throw IllegalArgumentException("candidate_generation_invalid") }
     out
 }
 

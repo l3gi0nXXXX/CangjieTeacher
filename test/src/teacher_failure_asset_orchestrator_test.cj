@@ -225,7 +225,7 @@ private func s2RulesBundle(candidates: Array<TeacherRuleCandidate>, visible: Str
 private func s2BudgetRulesBase(root: String): String {
     let sourceHash = "sha256:${String(Array<Rune>(64, repeat: r'a'))}"
     let first = buildTeacherIndependentRuleCandidate("base-a", "base-a-concept", "Base A",
-        String(Array<Rune>(3900, repeat: r'a')), "review", "global", 100, sourceHash,
+        String(Array<Rune>(3900, repeat: r'q')), "review", "global", 100, sourceHash,
         TeacherRuleTestBundle(executeTeacherAssetFixtureBundle(s2FullFixtures("base-a"),
             FakeTeacherAssetFixtureExecutor())))
     let seedSecond = buildTeacherIndependentRuleCandidate("base-b", "base-b-concept", "Base B",
@@ -235,7 +235,7 @@ private func s2BudgetRulesBase(root: String): String {
     let seedBytes = renderTeacherAgentsMarkdown([first, seedSecond]).toArray().size
     let secondBodyBytes = Int64(7916) - seedBytes + 1
     let second = buildTeacherIndependentRuleCandidate("base-b", "base-b-concept", "Base B",
-        String(Array<Rune>(secondBodyBytes, repeat: r'b')), "review", "global", 99, sourceHash,
+        String(Array<Rune>(secondBodyBytes, repeat: r'z')), "review", "global", 99, sourceHash,
         TeacherRuleTestBundle(executeTeacherAssetFixtureBundle(s2FullFixtures("base-b-final"),
             FakeTeacherAssetFixtureExecutor())))
     let visible = renderTeacherAgentsMarkdown([first, second])
@@ -1522,8 +1522,8 @@ public class TeacherFailureAssetOrchestratorTest {
         @Expect(parsedCli.baseContextManifest, "none")
     }
 
-    // T-BUDGET-RULE-ADD-OVER/T-OPS-REPLACE-STALE/T-BUDGET-RULE-REPLACE-OK:
-    // final base-aware projection is gated before fixture/model validation and publication.
+    // RBM-T-P01/T-OPS-REPLACE-STALE: Rules can exceed the retired 8192 lane cap, while
+    // exact replace identity and the remaining lane contracts still fail closed.
     @TestCase public func failureAssetOperationsEnforceBaseAwareBudgetBeforeValidation(): Unit {
         let failure = parseTeacherCompletionFailureInput(teacherReadUtf8File(
             "fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
@@ -1575,16 +1575,19 @@ public class TeacherFailureAssetOrchestratorTest {
             @Expect(exists(Path("${root}/exports/coverage-missing-unit")), false)
 
             let addExecutor = S2CountingFixtureExecutor()
-            var addDiagnostic = ""
-            try { _ = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+            let added = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
                 classification, classification, "base-aware budget", generator, fixtures, fixtures,
                 addExecutor, unusedKnowledge, ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()),
                 closure, base, "budget-add-over", "new-budget-rule", "new-budget-concept",
-                "unused-skill", "add", "", "add", "", root, "${root}/exports")) }
-            catch (e: Exception) { addDiagnostic = e.message }
-            @Expect(addDiagnostic, "candidate_lane_budget_exceeded")
-            @Expect(addExecutor.calls, Int64(0))
-            @Expect(exists(Path("${root}/exports/budget-add-over")), false)
+                "unused-skill", "add", "", "add", "", root, "${root}/exports"))
+            match (added.candidateSetV2) {
+                case Some(candidate) =>
+                    @Expect(candidate.rules.visibleContent.toArray().size > 8192, true)
+                    @Expect(candidate.rules.visibleContent.toArray().size, Int64(9261))
+                case None => @Expect(true, false)
+            }
+            @Expect(addExecutor.calls, fixtures.size)
+            @Expect(exists(Path("${root}/exports/budget-add-over")), true)
 
             let staleExecutor = S2CountingFixtureExecutor()
             var staleDiagnostic = ""
@@ -1632,7 +1635,7 @@ public class TeacherFailureAssetOrchestratorTest {
             catch (e: Exception) { skillBudgetDiagnostic = e.message }
             @Expect(skillBudgetDiagnostic, "candidate_lane_budget_exceeded")
             validateTeacherFailureAssetLaneBudget("rules", [identities[0]],
-                String(Array<Rune>(8192, repeat: r'x')))
+                String(Array<Rune>(12557, repeat: r'x')))
             validateTeacherFailureAssetLaneBudget("skills", [identities[0]],
                 String(Array<Rune>(24576, repeat: r'x')))
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
