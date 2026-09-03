@@ -11,7 +11,7 @@ import std.core.StringBuilder
 import stdx.crypto.digest.SHA256
 import stdx.encoding.json.*
 
-private let STUDENT_VALIDATION_RESPONSE_MAX_BYTES: Int64 = 1048576
+private let STUDENT_VALIDATION_RESPONSE_MAX_BYTES: Int64 = 2097152
 
 public class TeacherValidationIdentity {
     public let provider: String

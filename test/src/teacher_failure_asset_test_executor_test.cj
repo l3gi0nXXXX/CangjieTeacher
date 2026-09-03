@@ -331,9 +331,22 @@ public class TeacherFailureAssetTestExecutorTest {
             @Expect(verboseResult.size, Int64(1))
             @Expect(verboseResult[0].actualEvidence, "positive_passed")
 
+            // SVTB-UT/POS/HIST: the observed 1,697,297-byte Claude stream remains
+            // bounded and is parsed through the unchanged terminal/model contract.
+            Directory.create(Path("${root}/workspace-observed-response"), recursive: true)
+            let observedRunner = R6StudentVerifierRunner(); observedRunner.streamArray = true
+            observedRunner.streamPaddingSize = 1697297
+            let observedExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                "${canonical}/workspace-observed-response", "${canonical}/completion-control.json",
+                identity, executor: observedRunner)
+            let observedResult = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], observedExecutor,
+                buildTeacherAssetValidationTarget("rules", "observed-response", "none", identity))
+            @Expect(observedResult.size, Int64(1))
+            @Expect(observedResult[0].actualEvidence, "positive_passed")
+
             Directory.create(Path("${root}/workspace-over-response-limit"), recursive: true)
             let overBudgetRunner = R6StudentVerifierRunner(); overBudgetRunner.streamArray = true
-            overBudgetRunner.streamPaddingSize = 1048577
+            overBudgetRunner.streamPaddingSize = 2097153
             let overBudgetExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
                 "${canonical}/workspace-over-response-limit", "${canonical}/completion-control.json",
                 identity, executor: overBudgetRunner)
