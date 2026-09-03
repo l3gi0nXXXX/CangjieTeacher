@@ -1,5 +1,6 @@
 package cangjie_teacher
 
+import std.collection.*
 import std.env.getVariable
 import std.fs.*
 import stdx.encoding.json.*
@@ -109,7 +110,8 @@ public func executeTeacherFailureClaudeClassifier(args: Array<String>,
          "--no-session-persistence", "--model", FAILURE_CLAUDE_MODEL,
          "--output-format", "json", "--strict-mcp-config", "--mcp-config",
          "{\"mcpServers\":{}}", "--json-schema", schema,
-         "--dangerously-skip-permissions"], workspace, timeoutMillis: timeoutMillis))
+         "--dangerously-skip-permissions"], workspace,
+        env: failureClaudeProviderEnvironment(), timeoutMillis: timeoutMillis))
     if (process.timedOut) { result.diagnostic = "classifier_timeout"; return result }
     if (process.exitCode != 0) { result.diagnostic = "classifier_process_failed"; return result }
     if (process.output == "invalid_response_encoding") { result.diagnostic = "invalid_response_encoding"; return result }
@@ -123,6 +125,19 @@ public func executeTeacherFailureClaudeClassifier(args: Array<String>,
     try { _ = teacherAtomicWrite(output, response + "\n") }
     catch (_: Exception) { result.diagnostic = "response_write_failed"; return result }
     result.ok = true; result.diagnostic = "ok"; result
+}
+
+private func failureClaudeProviderEnvironment(): Array<(String, String)> {
+    let environment = ArrayList<(String, String)>()
+    match (getVariable("GLM_API_KEY")) {
+        case Some(value) => if (!value.isEmpty()) { environment.add(("ANTHROPIC_AUTH_TOKEN", value)) }
+        case None => ()
+    }
+    match (getVariable("GLM_BASE_URL")) {
+        case Some(value) => if (!value.isEmpty()) { environment.add(("ANTHROPIC_BASE_URL", value)) }
+        case None => ()
+    }
+    environment.toArray()
 }
 
 private func failureClaudeOptions(args: Array<String>): (String, String, String) {

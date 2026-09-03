@@ -12,12 +12,14 @@ private class FailureProviderFake <: TeacherCommandExecutor {
     let classification: String
     public var observedArgs: Array<String> = Array<String>()
     public var observedExecutable = ""
+    public var observedEnv: Array<(String, String)> = Array<(String, String)>()
     public init(mode!: String = "ok", classification!: String = failureRulesJson()) {
         this.mode = mode; this.classification = classification
     }
     public func execute(spec: TeacherCommandSpec): TeacherProcessResult {
         observedArgs = spec.args
         observedExecutable = spec.executable
+        observedEnv = spec.env
         if (mode == "timeout") { return TeacherProcessResult(124, "", timedOut: true) }
         if (mode == "nonzero") { return TeacherProcessResult(9, "provider secret must not propagate") }
         if (mode == "large_output") {
@@ -62,6 +64,10 @@ private func failureInfrastructureJson(): String {
     "{\"gapKind\":\"infrastructure_failure\",\"knowledgeEligible\":false,\"skillEligible\":false," +
         "\"rulesEligible\":false,\"classificationReasonCode\":\"infrastructure_only\"}"
 }
+private func failureProviderEnv(entries: Array<(String, String)>, key: String): String {
+    for (entry in entries) { if (entry[0] == key) { return entry[1] } }
+    ""
+}
 private func failureLargeRequest(): String {
     let builder = StringBuilder()
     for (_ in 0..262145) { builder.append(r'x') }
@@ -86,6 +92,41 @@ private func prepareFailureRoot(tag: String): (String, String, String) {
 
 @Test
 public class TeacherFailureProviderClassifierTest {
+    // CPE-UT-01 / CPE-POS-01 / CPE-NEG-01 / CPE-BND-01 / CPE-HIST-01:
+    // classifier-B receives the configured GLM endpoint through Claude's supported
+    // process environment without exposing either value in argv or diagnostics.
+    @TestCase public func claudeAdapterMapsGlmEnvironmentToAnthropicChildOnly(): Unit {
+        let oldKey = getVariable("GLM_API_KEY"); let oldBase = getVariable("GLM_BASE_URL")
+        let fixture = prepareFailureRoot("glm-environment-alias")
+        try {
+            setVariable("GLM_API_KEY", "test-secret-中文🙂")
+            setVariable("GLM_BASE_URL", "http://127.0.0.1:18992")
+            let provider = FailureProviderFake()
+            let result = executeTeacherFailureClaudeClassifier(
+                ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+            @Expect(result.ok, true)
+            @Expect(failureProviderEnv(provider.observedEnv, "ANTHROPIC_AUTH_TOKEN"), "test-secret-中文🙂")
+            @Expect(failureProviderEnv(provider.observedEnv, "ANTHROPIC_BASE_URL"), "http://127.0.0.1:18992")
+            for (arg in provider.observedArgs) {
+                @Expect(arg.contains("test-secret-中文🙂"), false)
+                @Expect(arg.contains("127.0.0.1:18992"), false)
+            }
+            remove(Path(fixture[2]))
+            setVariable("GLM_API_KEY", ""); setVariable("GLM_BASE_URL", "")
+            let empty = FailureProviderFake()
+            @Expect(executeTeacherFailureClaudeClassifier(
+                ["--request", fixture[1], "--output", fixture[2]], executor: empty,
+                claudeExecutable: "/fake/claude", timeoutMillis: 1000).ok, true)
+            @Expect(failureProviderEnv(empty.observedEnv, "ANTHROPIC_AUTH_TOKEN"), "")
+            @Expect(failureProviderEnv(empty.observedEnv, "ANTHROPIC_BASE_URL"), "")
+        } finally {
+            match (oldKey) { case Some(value) => setVariable("GLM_API_KEY", value); case None => setVariable("GLM_API_KEY", "") }
+            match (oldBase) { case Some(value) => setVariable("GLM_BASE_URL", value); case None => setVariable("GLM_BASE_URL", "") }
+            try { remove(Path(fixture[0]), recursive: true) } catch (_: Exception) {}
+        }
+    }
+
     // T-CJ032-PR-UNIT-01 / T-CJ032-PR-NEG-01: the production adapter entrypoint
     // resolves only the frozen canonical runtime and never falls back to PATH.
     @TestCase public func claudeAdapterUsesOnlyCanonicalRuntimeEnvironment(): Unit {
