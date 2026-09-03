@@ -1,5 +1,6 @@
 package cangjie_teacher
 
+import std.env.getVariable
 import std.fs.*
 import stdx.encoding.json.*
 
@@ -10,10 +11,13 @@ public let FAILURE_CLAUDE_CLASSIFIER_TIMEOUT_MILLIS: Int64 = 600000
 
 public func runTeacherFailureClaudeClassifier(args: Array<String>,
     executor!: TeacherCommandExecutor = NativeTeacherCommandExecutor(),
-    claudeExecutable!: String = "claude",
+    claudeExecutable!: String = "",
     timeoutMillis!: Int64 = FAILURE_CLAUDE_CLASSIFIER_TIMEOUT_MILLIS): Int64 {
+    let runtime = if (claudeExecutable.isEmpty()) {
+        failureClaudeProviderRuntime()
+    } else { claudeExecutable }
     let result = executeTeacherFailureClaudeClassifier(args, executor: executor,
-        claudeExecutable: claudeExecutable, timeoutMillis: timeoutMillis)
+        claudeExecutable: runtime, timeoutMillis: timeoutMillis)
     if (result.ok) { return 0 }
     let parsed = failureClaudeOptions(args)
     if (parsed[2] == "ok") {
@@ -28,6 +32,31 @@ public func runTeacherFailureClaudeClassifier(args: Array<String>,
         } catch (_: Exception) {}
     }
     1
+}
+
+private func failureClaudeProviderRuntime(): String {
+    let executable = match (getVariable(TEACHER_FAILURE_PROVIDER_RUNTIME_ENV)) {
+        case Some(value) => value
+        case None => ""
+    }
+    let expectedHash = match (getVariable(TEACHER_FAILURE_PROVIDER_RUNTIME_HASH_ENV)) {
+        case Some(value) => value
+        case None => ""
+    }
+    if (executable.isEmpty() || executable.contains("\n") || executable.contains("\r") ||
+        !expectedHash.startsWith("sha256:")) {
+        return ""
+    }
+    try {
+        let path = Path(executable)
+        if (!path.isAbsolute() || !exists(path)) { return "" }
+        if (FileInfo(path).isSymbolicLink() || !FileInfo(path).isRegular() ||
+            canonicalize(path).toString() != executable ||
+            teacherValidationExecutableHash(executable) != expectedHash) {
+            return ""
+        }
+        executable
+    } catch (_: Exception) { "" }
 }
 
 private func failureClaudeDiagnosticAllowed(value: String): Bool {

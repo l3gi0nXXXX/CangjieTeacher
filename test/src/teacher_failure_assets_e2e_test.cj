@@ -137,10 +137,20 @@ private func r6ProviderRuntimeScript(): String {
         "\\\"structured_output\\\":{\\\"solution_cj\\\":\\\"{\\\\\\\"actualEvidence\\\\\\\":\\\\\\\"passed\\\\\\\"}\\\"}}\"\n"
 }
 
-private func r6FixedAdapterScript(response: String): String {
+private func r6FixedAdapterScript(response: String, expectedProviderRuntime!: String = ""): String {
+    let dollar = "$"
+    let runtimeCheck = if (expectedProviderRuntime.isEmpty()) {
+        "[[ -z \"${dollar}{CANGJIE_TEACHER_PROVIDER_RUNTIME:-}\" ]] || exit 33\n" +
+            "[[ -z \"${dollar}{CANGJIE_TEACHER_PROVIDER_RUNTIME_HASH:-}\" ]] || exit 34\n"
+    } else {
+        let expectedHash = teacherValidationExecutableHash(expectedProviderRuntime)
+        "[[ \"${dollar}{CANGJIE_TEACHER_PROVIDER_RUNTIME:-}\" == '${expectedProviderRuntime}' ]] || exit 33\n" +
+            "[[ \"${dollar}{CANGJIE_TEACHER_PROVIDER_RUNTIME_HASH:-}\" == '${expectedHash}' ]] || exit 34\n"
+    }
     "#!/bin/zsh\noutput=''\nwhile (( $# > 0 )); do\n  case \"$1\" in\n" +
         "    --request) request=\"$2\"; shift 2;;\n    --output) output=\"$2\"; shift 2;;\n" +
         "    *) exit 31;;\n  esac\ndone\n[[ -f \"$request\" ]] || exit 32\n" +
+        runtimeCheck +
         "print -r -- '${response}' > \"$output\"\n"
 }
 
@@ -479,7 +489,8 @@ public class TeacherFailureAssetsE2ETest {
             r6PrepareOpaqueProtectedRoot(root)
             let classification = teacherReadUtf8File("${root}/fixture/classification-a.json").trimAscii()
             r6WriteExecutable("${root}/classifier-a", r6FixedAdapterScript(classification))
-            r6WriteExecutable("${root}/classifier-b", r6FixedAdapterScript(classification))
+            r6WriteExecutable("${root}/classifier-b", r6FixedAdapterScript(classification,
+                expectedProviderRuntime: canonicalize(Path("${root}/runtime")).toString()))
             r6WriteExecutable("${root}/generator", r6GeneratorScript(root))
             @Expect(cangjieTeacherCliMain(r6RealFailureArgs(root)), Int64(0))
             let candidateRoot = "${root}/exports/real-failure-r6"
@@ -497,7 +508,8 @@ public class TeacherFailureAssetsE2ETest {
             let first = teacherReadUtf8File("${negative}/fixture/classification-a.json").trimAscii()
             let second = r6RulesOnlyClassification()
             r6WriteExecutable("${negative}/classifier-a", r6FixedAdapterScript(first))
-            r6WriteExecutable("${negative}/classifier-b", r6FixedAdapterScript(second))
+            r6WriteExecutable("${negative}/classifier-b", r6FixedAdapterScript(second,
+                expectedProviderRuntime: canonicalize(Path("${negative}/runtime")).toString()))
             r6WriteExecutable("${negative}/generator", r6GeneratorScript(negative))
             @Expect(cangjieTeacherCliMain(r6RealFailureArgs(negative)), Int64(1))
             @Expect(exists(Path("${negative}/exports/real-failure-r6")), false)

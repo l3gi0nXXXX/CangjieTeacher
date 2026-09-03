@@ -1,5 +1,6 @@
 package cangjie_teacher
 
+import std.collection.*
 import std.fs.*
 import stdx.encoding.json.*
 
@@ -18,6 +19,9 @@ public interface TeacherFailureAssetClassifier {
     func classify(request: TeacherFailureAssetClassifierRequest): String
 }
 
+public let TEACHER_FAILURE_PROVIDER_RUNTIME_ENV = "CANGJIE_TEACHER_PROVIDER_RUNTIME"
+public let TEACHER_FAILURE_PROVIDER_RUNTIME_HASH_ENV = "CANGJIE_TEACHER_PROVIDER_RUNTIME_HASH"
+
 private func teacherFailureAdapterExecutable(value: String, expectedHash: String): Bool {
     let path = Path(value)
     if (!path.isAbsolute() || !exists(path) || !expectedHash.startsWith("sha256:")) { return false }
@@ -34,16 +38,22 @@ public class StrictProcessTeacherFailureAssetClassifier <: TeacherFailureAssetCl
     private let executable: String
     private let executableHash: String
     private let workspaceRoot: String
+    private let providerRuntime: String
+    private let providerRuntimeHash: String
     private let executor: TeacherCommandExecutor
     private let timeoutMillis: Int64
     public init(executable: String, executableHash: String, allowedRoot: String,
-        workspaceRoot: String, executor!: TeacherCommandExecutor = NativeTeacherCommandExecutor(),
+        workspaceRoot: String, providerRuntime!: String = "", providerRuntimeHash!: String = "",
+        executor!: TeacherCommandExecutor = NativeTeacherCommandExecutor(),
         timeoutMillis!: Int64 = 600000) {
         if (!teacherFailureAdapterExecutable(executable, executableHash) || timeoutMillis < 1 ||
-            timeoutMillis > 3600000) {
+            timeoutMillis > 3600000 || providerRuntime.isEmpty() != providerRuntimeHash.isEmpty() ||
+            (!providerRuntime.isEmpty() &&
+                !teacherFailureAdapterExecutable(providerRuntime, providerRuntimeHash))) {
             throw IllegalArgumentException("classification_requires_review")
         }
         this.executable = executable; this.executableHash = executableHash
+        this.providerRuntime = providerRuntime; this.providerRuntimeHash = providerRuntimeHash
         this.workspaceRoot = teacherResolveArtifactInput(allowedRoot, workspaceRoot, directory: true)
         this.executor = executor; this.timeoutMillis = timeoutMillis
     }
@@ -56,9 +66,15 @@ public class StrictProcessTeacherFailureAssetClassifier <: TeacherFailureAssetCl
         let requestPath = runRoot.join("request.json").toString()
         let outputPath = runRoot.join("response.json").toString()
         _ = teacherAtomicWrite(requestPath, canonicalRequest + "\n")
+        let environment = ArrayList<(String, String)>()
+        environment.add(("CANGJIE_TEACHER_ADAPTER_EXECUTABLE_HASH", executableHash))
+        if (!providerRuntime.isEmpty()) {
+            environment.add((TEACHER_FAILURE_PROVIDER_RUNTIME_ENV, providerRuntime))
+            environment.add((TEACHER_FAILURE_PROVIDER_RUNTIME_HASH_ENV, providerRuntimeHash))
+        }
         let result = executor.execute(TeacherCommandSpec(executable,
             ["--request", requestPath, "--output", outputPath], runRoot.toString(),
-            env: [("CANGJIE_TEACHER_ADAPTER_EXECUTABLE_HASH", executableHash)],
+            env: environment.toArray(),
             timeoutMillis: timeoutMillis))
         if (result.timedOut || result.exitCode != 0 || !exists(Path(outputPath))) {
             throw IllegalArgumentException("classification_requires_review")

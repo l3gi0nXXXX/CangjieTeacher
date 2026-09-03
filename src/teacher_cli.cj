@@ -625,7 +625,9 @@ private func runTeacherRealFailureAssetsBuild(options: TeacherCliOptions): Int64
             .classify(classifierRequest))
     let second = parseTeacherFailureAssetClassifierResponse(
         StrictProcessTeacherFailureAssetClassifier(options.classifierB, options.classifierBHash,
-            options.allowedRoot, classifierBWorkspace, timeoutMillis: options.timeoutMillis)
+            options.allowedRoot, classifierBWorkspace, providerRuntime: options.runtimeExecutable,
+            providerRuntimeHash: identity.runtimeExecutableHash,
+            timeoutMillis: options.timeoutMillis)
             .classify(classifierRequest))
     let reconciled = reconcileTeacherFailureAssetClassifications(first, second)
     let closure = loadTeacherContextSourceClosure(options.allowedRoot,

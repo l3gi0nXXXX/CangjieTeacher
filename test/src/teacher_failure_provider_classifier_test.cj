@@ -1,6 +1,8 @@
 package cangjie_teacher_test
 
 import std.fs.*
+import std.env.{getVariable,setVariable}
+import std.process.launch
 import std.time.*
 import std.unittest.testmacro.*
 import cangjie_teacher.*
@@ -9,11 +11,13 @@ private class FailureProviderFake <: TeacherCommandExecutor {
     let mode: String
     let classification: String
     public var observedArgs: Array<String> = Array<String>()
+    public var observedExecutable = ""
     public init(mode!: String = "ok", classification!: String = failureRulesJson()) {
         this.mode = mode; this.classification = classification
     }
     public func execute(spec: TeacherCommandSpec): TeacherProcessResult {
         observedArgs = spec.args
+        observedExecutable = spec.executable
         if (mode == "timeout") { return TeacherProcessResult(124, "", timedOut: true) }
         if (mode == "nonzero") { return TeacherProcessResult(9, "provider secret must not propagate") }
         if (mode == "large_output") {
@@ -82,6 +86,54 @@ private func prepareFailureRoot(tag: String): (String, String, String) {
 
 @Test
 public class TeacherFailureProviderClassifierTest {
+    // T-CJ032-PR-UNIT-01 / T-CJ032-PR-NEG-01: the production adapter entrypoint
+    // resolves only the frozen canonical runtime and never falls back to PATH.
+    @TestCase public func claudeAdapterUsesOnlyCanonicalRuntimeEnvironment(): Unit {
+        let runtimeKey = TEACHER_FAILURE_PROVIDER_RUNTIME_ENV
+        let hashKey = TEACHER_FAILURE_PROVIDER_RUNTIME_HASH_ENV
+        let oldRuntime = getVariable(runtimeKey); let oldHash = getVariable(hashKey)
+        let root = failureRoot("canonical-runtime")
+        try {
+            Directory.create(Path(root), recursive: true)
+            let runtime = "${canonicalize(Path(root)).toString()}/claude"
+            _ = teacherAtomicWrite(runtime, "deterministic provider runtime\n")
+            @Expect(launch("/bin/chmod", ["700", runtime]).wait(), Int64(0))
+            setVariable(runtimeKey, runtime)
+            setVariable(hashKey, teacherValidationExecutableHash(runtime))
+            let positive = prepareFailureRoot("canonical-runtime-positive")
+            let provider = FailureProviderFake()
+            try {
+                @Expect(runTeacherFailureClaudeClassifier(
+                    ["--request", positive[1], "--output", positive[2]],
+                    executor: provider, timeoutMillis: 1000), Int64(0))
+                @Expect(provider.observedExecutable, runtime)
+            } finally { try { remove(Path(positive[0]), recursive: true) } catch (_: Exception) {} }
+
+            for ((tag, configuredRuntime, configuredHash) in [
+                ("missing", "", ""),
+                ("relative", "claude", teacherValidationExecutableHash(runtime)),
+                ("hash-drift", runtime, "sha256:${teacherStableHash("drift")}")
+            ]) {
+                setVariable(runtimeKey, configuredRuntime); setVariable(hashKey, configuredHash)
+                let negative = prepareFailureRoot("canonical-runtime-${tag}")
+                let blocked = FailureProviderFake()
+                try {
+                    @Expect(runTeacherFailureClaudeClassifier(
+                        ["--request", negative[1], "--output", negative[2]],
+                        executor: blocked, timeoutMillis: 1000), Int64(1))
+                    @Expect(blocked.observedExecutable, "")
+                    @Expect(teacherReadUtf8File("${negative[0]}/classifier-diagnostic.json").contains(
+                        "\"diagnostic\":\"adapter_identity_invalid\""), true)
+                    @Expect(exists(Path(negative[2])), false)
+                } finally { try { remove(Path(negative[0]), recursive: true) } catch (_: Exception) {} }
+            }
+        } finally {
+            match (oldRuntime) { case Some(value) => setVariable(runtimeKey, value); case None => setVariable(runtimeKey, "") }
+            match (oldHash) { case Some(value) => setVariable(hashKey, value); case None => setVariable(hashKey, "") }
+            try { remove(Path(root), recursive: true) } catch (_: Exception) {}
+        }
+    }
+
     @TestCase public func claudeAdapterUsesTenMinuteBudgetAndPersistsTimeoutDiagnostic(): Unit {
         @Expect(FAILURE_CLAUDE_CLASSIFIER_TIMEOUT_MILLIS, 600000)
         let fixture = prepareFailureRoot("claude-timeout-sidecar")
