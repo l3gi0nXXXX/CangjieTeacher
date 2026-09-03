@@ -281,6 +281,19 @@ private func r6ApprovalArgs(root: String, candidateRoot: String,
     r6Append(out, r6RealIdentityArgs(root)); out.toArray()
 }
 
+private func r6RevalidateArgs(root: String, fixtureHash!: String = "",
+    runId!: String = "real-failure-revalidated-r6"): Array<String> {
+    let out = ArrayList<String>()
+    r6Append(out, ["failure-assets-revalidate", "--allowed-root", root,
+        "--source-export", "${root}/exports/real-failure-r6",
+        "--source-root", "${root}/fixture/source-root", "--protected-root",
+        "${root}/fixture/protected-root", "--base-context-root", "${root}/base-context",
+        "--fixture-root", "${root}/real-fixtures", "--fixture-root-hash",
+        if (fixtureHash.isEmpty()) { teacherDirectoryHash("${root}/real-fixtures") } else { fixtureHash },
+        "--run-id", runId, "--output-root", "${root}/exports"])
+    r6Append(out, r6RealIdentityArgs(root)); out.toArray()
+}
+
 @Test
 public class TeacherFailureAssetsE2ETest {
     // S5 gap matrix:
@@ -517,5 +530,39 @@ public class TeacherFailureAssetsE2ETest {
             try { remove(Path(root), recursive: true) } catch (_: Exception) {}
             try { remove(Path(negative), recursive: true) } catch (_: Exception) {}
         }
+    }
+
+    // E2E-07: public CLI dispatch re-executes one sealed rules-only candidate and fails closed
+    // before provider execution when the fixture-set binding or immutable output is invalid.
+    @TestCase public func rulesOnlyCandidateRevalidatesThroughPublicCli(): Unit {
+        let root = "/tmp/teacher-real-revalidate-r6-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            s5PrepareAll(root); r6PrepareRealFixtures(root); r6PrepareRuntimeContracts(root)
+            r6WriteFailureProposalsWithoutProtectedText(root); r6PrepareOpaqueProtectedRoot(root)
+            let classification = r6RulesOnlyClassification()
+            r6WriteExecutable("${root}/classifier-a", r6FixedAdapterScript(classification))
+            r6WriteExecutable("${root}/classifier-b", r6FixedAdapterScript(classification,
+                expectedProviderRuntime: canonicalize(Path("${root}/runtime")).toString()))
+            r6WriteExecutable("${root}/generator", r6GeneratorScript(root))
+            @Expect(cangjieTeacherCliMain(r6RealFailureArgs(root)), Int64(0))
+            let source = parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/real-failure-r6", baseContextRoot: "${root}/base-context")
+            @Expect(source.rules.eligible && !source.skills.eligible && !source.knowledge.eligible, true)
+
+            @Expect(cangjieTeacherCliMain(r6RevalidateArgs(root)), Int64(0))
+            let revalidated = parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/real-failure-revalidated-r6",
+                baseContextRoot: "${root}/base-context")
+            @Expect(revalidated.rules.visibleContent, source.rules.visibleContent)
+            @Expect(revalidated.rules.hash, source.rules.hash)
+            @Expect(revalidated.validationLevel, "student_validated")
+            @Expect(cangjieTeacherCliMain(r6RevalidateArgs(root)), Int64(1))
+
+            let forgedHash = "sha256:${String(Array<Rune>(64, repeat: r'f'))}"
+            let forged = r6RevalidateArgs(root, fixtureHash: forgedHash,
+                runId: "real-failure-forged-r6")
+            @Expect(cangjieTeacherCliMain(forged), Int64(1))
+            @Expect(exists(Path("${root}/exports/real-failure-forged-r6")), false)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 }

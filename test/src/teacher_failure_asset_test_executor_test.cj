@@ -65,23 +65,25 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
             "{\"solution_cj\":\"{\\\"actualEvidence\\\":\\\"positive_passed\\\"}\"}"
         } else { "{\"solution_cj\":\"positive_passed\"}" }
         let envelope = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false," +
-            "\"modelUsage\":{\"gpt-5.6-sol\":{}},\"structured_output\":${structured}}"
+            "\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":${structured}}"
         let padding = String(Array<Rune>(streamPaddingSize, repeat: r'x'))
-        let initEvent = "{\"type\":\"system\",\"subtype\":\"init\",\"padding\":\"${padding}\"}"
-        let fallbackText = "StructuredOutput<arg_key>solution_cj</arg_key><arg_value>positive_passed</arg_value>"
-        let fallbackContent = if (structuredFallbackMode == "duplicate") {
-            "[{\"type\":\"text\",\"text\":\"${fallbackText}\"},{\"type\":\"text\",\"text\":\"${fallbackText}\"}]"
-        } else if (structuredFallbackMode == "extra") {
-            "[{\"type\":\"text\",\"text\":\"prefix ${fallbackText}\"}]"
-        } else if (structuredFallbackMode == "tool") {
-            "[{\"type\":\"tool_use\",\"name\":\"StructuredOutput\"}]"
-        } else { "[{\"type\":\"text\",\"text\":\"${fallbackText}\"}]" }
-        let fallback = "[{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"" +
-            if (structuredFallbackMode == "wrong-model") { "other-model" } else { "gpt-5.6-sol" } +
-            "\",\"tools\":[\"StructuredOutput\"]},{\"type\":\"assistant\",\"message\":{" +
-            "\"content\":${fallbackContent}}},{\"type\":\"result\",\"subtype\":\"" +
-            if (structuredFallbackMode == "wrong-subtype") { "error_during_execution" } else { "error_max_turns" } +
-            "\",\"is_error\":true}]"
+        let initEvent = "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"" +
+            if (structuredFallbackMode == "wrong-model") { "other-model" } else { "GLM-5.2" } +
+            "\",\"padding\":\"${padding}\"}"
+        let input = if (structuredFallbackMode == "extra") {
+            "{\"solution_cj\":\"positive_passed\",\"extra\":true}"
+        } else { "{\"solution_cj\":\"positive_passed\"}" }
+        let toolName = if (structuredFallbackMode == "tool") { "Bash" } else { "StructuredOutput" }
+        let tool = "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\"," +
+            "\"model\":\"glm-5.2\",\"content\":[{\"type\":\"tool_use\",\"name\":\"${toolName}\"," +
+            "\"id\":\"native-1\",\"input\":${input}}]}}"
+        let ack = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{" +
+            "\"type\":\"tool_result\",\"tool_use_id\":\"native-1\",\"content\":\"" +
+            if (structuredFallbackMode == "wrong-subtype") { "forged" } else {
+                "Structured output provided successfully" } + "\"}]}}"
+        let fallback = if (structuredFallbackMode == "duplicate") {
+            "[${initEvent},${tool},${tool},${ack}]"
+        } else { "[${initEvent},${tool},${ack}]" }
         let output = if (!structuredFallbackMode.isEmpty()) { fallback }
             else if (malformed) { "{malformed" }
             else if (duplicateTerminal) { "[${initEvent},${envelope},${envelope}]" }
@@ -107,7 +109,7 @@ private func r6Control(model: String): String {
 }
 
 private func r6Identity(runtimeExecutable: String, control: String): TeacherValidationIdentity {
-    sealTeacherValidationIdentity("codex", "gpt-5.6-sol", "claude-code-2.1.0",
+    sealTeacherValidationIdentity("codex", "GLM-5.2", "claude-code-2.1.0",
         teacherValidationExecutableHash(runtimeExecutable),
         "sha256:${teacherStableHash(control)}",
         "sha256:${teacherStableHash("prompt-capability-v1")}")
@@ -136,7 +138,7 @@ public class TeacherFailureAssetTestExecutorTest {
     @TestCase public func r6T1IdentityAndTranscriptContract(): Unit {
         // Frozen against CKB ckbStudentCompletionCommandHash("GLM-5.2").
         @Expect(teacherStudentCompletionCommandHash("GLM-5.2"),
-            "sha256:314643ecc3a5aeadbf2ca066c3e02542f57cc5a9da11ce4e76378067cf93120f")
+            "sha256:687d390ab533376632badfff53ac47a3d138afcab763cc9f58567a9aa7e95c18")
         let identity = sealTeacherValidationIdentity("codex", "gpt-5.6-sol", "claude-code-2.1.0",
             "sha256:${teacherStableHash("runtime")}", "sha256:${teacherStableHash("control")}",
             "sha256:${teacherStableHash("prompt")}")
@@ -161,7 +163,7 @@ public class TeacherFailureAssetTestExecutorTest {
             _ = teacherAtomicWrite("${root}/runtime", "deterministic provider runtime\n")
             let canonical = canonicalize(Path(root)).toString()
             let runtime = "${canonical}/runtime"
-            let control = r6Control("gpt-5.6-sol")
+            let control = r6Control("GLM-5.2")
             _ = teacherAtomicWrite("${root}/completion-control.json", control)
             let runner = R6StudentVerifierRunner(); runner.streamArray = true
             runner.streamPaddingSize = 40000
@@ -215,7 +217,7 @@ public class TeacherFailureAssetTestExecutorTest {
             _ = teacherAtomicWrite("${root}/runtime", "runtime-a\n")
             let canonical = canonicalize(Path(root)).toString()
             let runtime = "${canonical}/runtime"
-            let control = r6Control("gpt-5.6-sol")
+            let control = r6Control("GLM-5.2")
             _ = teacherAtomicWrite("${root}/completion-control.json", control)
             let identity = r6Identity(runtime, control); let runner = R6StudentVerifierRunner()
             runner.tamperFixture = true

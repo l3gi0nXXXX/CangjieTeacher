@@ -775,6 +775,32 @@ private func runTeacherCandidateCombine(options: TeacherCliOptions): Int64 {
     0
 }
 
+private func runTeacherFailureAssetsRevalidate(options: TeacherCliOptions): Int64 {
+    if (options.sourceExport.isEmpty() || options.allowedRoot.isEmpty() ||
+        options.sourceRoot.isEmpty() || options.protectedRoot.isEmpty() ||
+        options.baseContextRoot.isEmpty() || options.outputRoot.isEmpty() ||
+        options.runId.isEmpty() || options.fixtureRoot.isEmpty() ||
+        options.fixtureRootHash.isEmpty() || options.runtimeExecutable.isEmpty() ||
+        options.adapterWorkspace.isEmpty()) {
+        throw IllegalArgumentException("missing_required_cli_option")
+    }
+    let identity = teacherCliLoadValidationIdentity(options)
+    let fixtures = teacherCliLoadRawFixtures(options.allowedRoot, options.fixtureRoot,
+        options.fixtureRootHash, scaffold: false)
+    let closure = loadTeacherContextSourceClosure(options.allowedRoot,
+        options.sourceRoot, options.protectedRoot)
+    let workspace = teacherCliCreateAdapterWorkspace(options,
+        "student-revalidate-${options.runId}")
+    let candidate = revalidateTeacherContextCandidateSetV2(TeacherContextCandidateCombineRequestV2(
+        options.allowedRoot, [options.sourceExport], options.baseContextRoot, closure,
+        fixtures, StudentCompletionNonHumanEvalExecutor(options.runtimeExecutable,
+            options.allowedRoot, workspace, options.completionControl, identity,
+            timeoutMillis: options.timeoutMillis), options.runId, options.outputRoot))
+    println(renderTeacherFailureAssetsBuildOutput(candidate.candidateSetId,
+        candidate.candidateSetHash, options.json, candidate.validationLevel, "rules"))
+    0
+}
+
 public func loadTeacherDatasetManifestFile(path: String, checksum: String): TeacherDatasetManifest {
     let text = teacherReadUtf8File(path)
     let lines = ArrayList<String>()
@@ -942,6 +968,9 @@ public func cangjieTeacherCliMain(args: Array<String>): Int64 {
         }
         if (options.command == "context-seed-build") { return runTeacherContextSeedBuild(options) }
         if (options.command == "candidate-combine") { return runTeacherCandidateCombine(options) }
+        if (options.command == "failure-assets-revalidate") {
+            return runTeacherFailureAssetsRevalidate(options)
+        }
         if (options.command == "failure-assets-approve") { return runTeacherFailureAssetsApprove(options) }
         if (options.command == "failure-knowledge-build") { return runTeacherFailureKnowledgeBuild(options) }
         if (options.command == "failure-assets-build" || options.command == "failure-assets-reexport") {
@@ -956,5 +985,5 @@ public func cangjieTeacherCliMain(args: Array<String>): Int64 {
 }
 
 private func teacherCliUsage(): String {
-    "usage: cangjie_teacher <manifest-check|hash-directory|run|candidate-build|candidate-reexport|context-seed-build|candidate-combine|failure-knowledge-build|failure-assets-build|failure-assets-reexport|failure-assets-approve> [options]"
+    "usage: cangjie_teacher <manifest-check|hash-directory|run|candidate-build|candidate-reexport|context-seed-build|candidate-combine|failure-knowledge-build|failure-assets-build|failure-assets-reexport|failure-assets-revalidate|failure-assets-approve> [options]"
 }

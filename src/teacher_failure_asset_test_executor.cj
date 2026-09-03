@@ -168,7 +168,7 @@ public func teacherStudentCompletionCommand(groupRoot: String, runtimeHome: Stri
         teacherStudentShellQuote(profile) + " " + teacherStudentShellQuote(runtime) +
         " -p --bare --tools '' --disable-slash-commands --setting-sources '' --max-turns 1" +
         " --verbose --no-session-persistence --session-id \"$session_id\" --model " +
-        teacherStudentShellQuote(model) + " --output-format json --strict-mcp-config --mcp-config " +
+        teacherStudentShellQuote(model) + " --output-format stream-json --strict-mcp-config --mcp-config " +
         teacherStudentShellQuote("${runtimeHome}/mcp-config.json") + " --json-schema " +
         teacherStudentShellQuote(schema) + " --dangerously-skip-permissions < " +
         teacherStudentShellQuote("${runtimeHome}/prompt.final.md") + " > " +
@@ -458,120 +458,144 @@ public class NativeTeacherStudentRuntimeExecutor <: TeacherStudentRuntimeExecuto
     }
 }
 
-private func teacherStudentClaudeTerminal(raw: String): JsonObject {
-    let value = JsonValue.fromStr(raw)
-    try { return value.asObject() } catch (_: Exception) {}
-    let items = try { value.asArray().getItems() }
-        catch (_: Exception) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-    var terminal: Option<JsonObject> = None
-    for (index in 0..items.size) {
-        let item = try { items[index].asObject() }
-            catch (_: Exception) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-        if (teacherValidationString(item, "type") != "result") { continue }
-        match (terminal) {
-            case Some(_) => throw IllegalArgumentException("candidate_test_evidence_invalid")
-            case None => ()
+private func teacherStudentCompletionEvents(raw: String): ArrayList<JsonObject> {
+    let events = ArrayList<JsonObject>()
+    try {
+        let value = JsonValue.fromStr(raw)
+        try { events.add(value.asObject()); return events } catch (_: Exception) {}
+        for (item in value.asArray().getItems()) { events.add(item.asObject()) }
+        if (!events.isEmpty()) { return events }
+    } catch (_: Exception) {}
+    try {
+        for (line in raw.split("\n")) {
+            if (!line.trimAscii().isEmpty()) { events.add(JsonValue.fromStr(line).asObject()) }
         }
-        if (index != items.size - 1) {
-            throw IllegalArgumentException("candidate_test_evidence_invalid")
-        }
-        terminal = Some<JsonObject>(item)
-    }
-    match (terminal) {
-        case Some(item) => item
-        case None => throw IllegalArgumentException("candidate_test_evidence_invalid")
-    }
+    } catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
+    if (events.isEmpty()) { throw IllegalArgumentException("malformed_json") }
+    events
 }
 
-private func teacherStudentStructuredOutputFallback(value: JsonValue, model: String): String {
-    let items = try { value.asArray().getItems() }
-        catch (_: Exception) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-    var initSeen = false
-    var terminalSeen = false
-    let texts = ArrayList<String>()
-    for (index in 0..items.size) {
-        let item = try { items[index].asObject() }
-            catch (_: Exception) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-        let kind = teacherValidationString(item, "type")
-        if (kind == "system" && teacherValidationString(item, "subtype") == "init") {
-            if (initSeen || teacherValidationString(item, "model") != model) {
-                throw IllegalArgumentException("student_validation_identity_mismatch")
-            }
-            let tools = item.get("tools").getOrThrow().asArray().getItems()
-            if (tools.size != 1 || tools[0].asString().getValue() != "StructuredOutput") {
-                throw IllegalArgumentException("candidate_test_evidence_invalid")
-            }
-            initSeen = true
-        } else if (kind == "assistant") {
-            let message = item.get("message").getOrThrow().asObject()
-            for (blockValue in message.get("content").getOrThrow().asArray().getItems()) {
-                let block = blockValue.asObject(); let blockKind = teacherValidationString(block, "type")
-                if (blockKind == "text") { texts.add(teacherValidationString(block, "text")) }
-                else if (blockKind != "thinking") {
-                    throw IllegalArgumentException("candidate_test_evidence_invalid")
+private class TeacherStudentNativeStructuredResult {
+    public var present = false
+    public var ok = false
+    public var solution = ""
+    public var acknowledgementIndex: Int64 = -1
+    public var diagnostic = "candidate_test_evidence_invalid"
+    public init() {}
+}
+
+private func teacherStudentNativeStructuredResult(events: ArrayList<JsonObject>,
+    model: String): TeacherStudentNativeStructuredResult {
+    let result = TeacherStudentNativeStructuredResult()
+    var initCount: Int64 = 0; var observedModel = ""; var toolCount: Int64 = 0
+    var nativeCount: Int64 = 0; var nativeIndex: Int64 = -1; var nativeId = ""
+    var nativeInput: Option<JsonObject> = None
+    for (index in 0..events.size) {
+        let event = events[index]
+        if (teacherValidationString(event, "type") == "system" &&
+            teacherValidationString(event, "subtype") == "init") {
+            initCount += 1; observedModel = teacherValidationString(event, "model")
+        }
+        if (teacherValidationString(event, "type") != "assistant") { continue }
+        let message = try { event.get("message").getOrThrow().asObject() }
+            catch (_: Exception) { continue }
+        let content = try { message.get("content").getOrThrow().asArray().getItems() }
+            catch (_: Exception) { continue }
+        for (value in content) {
+            let entry = value.asObject()
+            if (teacherValidationString(entry, "type") != "tool_use") { continue }
+            toolCount += 1
+            if (teacherValidationString(entry, "name") == "StructuredOutput" && content.size == 1) {
+                nativeCount += 1; nativeIndex = index
+                nativeId = teacherValidationString(entry, "id")
+                let assistantModel = teacherValidationString(message, "model")
+                if (assistantModel != model.toAsciiLower()) {
+                    result.diagnostic = "student_validation_identity_mismatch"; return result
                 }
+                if (entry.getFields().size != 4) { return result }
+                nativeInput = Some<JsonObject>(entry.get("input").getOrThrow().asObject())
             }
-        } else if (kind == "result") {
-            if (terminalSeen || index != items.size - 1 ||
-                teacherValidationString(item, "subtype") != "error_max_turns") {
-                throw IllegalArgumentException("candidate_test_evidence_invalid")
-            }
-            let isError = match (item.get("is_error")) {
-                case Some(flag) => flag.asBool().getValue()
-                case None => false
-            }
-            if (!isError) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-            terminalSeen = true
         }
     }
-    if (!initSeen || !terminalSeen || texts.size != 1) {
+    result.present = nativeCount > 0
+    if (initCount == 1 && observedModel != model) {
+        result.diagnostic = "student_validation_identity_mismatch"; return result
+    }
+    if (toolCount != 1 || nativeCount != 1 || nativeId.isEmpty() || initCount != 1) { return result }
+    let input = match (nativeInput) { case Some(value) => value case None => return result }
+    if (input.getFields().size != 1) { return result }
+    let solution = teacherValidationString(input, "solution_cj")
+    if (solution.isEmpty() || !teacherStudentProcessSafe(solution, 262144) ||
+        nativeIndex + 1 >= events.size) { return result }
+    let acknowledgement = events[nativeIndex + 1]
+    if (teacherValidationString(acknowledgement, "type") != "user") { return result }
+    let content = try { acknowledgement.get("message").getOrThrow().asObject()
+        .get("content").getOrThrow().asArray().getItems() } catch (_: Exception) { return result }
+    if (content.size != 1) { return result }
+    let entry = try { content[0].asObject() } catch (_: Exception) { return result }
+    if (entry.getFields().size != 3 || teacherValidationString(entry, "type") != "tool_result" ||
+        teacherValidationString(entry, "tool_use_id") != nativeId ||
+        teacherValidationString(entry, "content") != "Structured output provided successfully") { return result }
+    result.ok = true; result.solution = solution; result.acknowledgementIndex = nativeIndex + 1
+    result.diagnostic = "ok"
+    result
+}
+
+private func teacherStudentNormalizeActualEvidence(solution: String): String {
+    let actual = if (solution.startsWith("{")) {
+        let evidence = JsonValue.fromStr(solution).asObject()
+        if (evidence.getFields().size != 1) {
+            throw IllegalArgumentException("candidate_test_evidence_invalid")
+        }
+        teacherValidationString(evidence, "actualEvidence")
+    } else { solution }
+    if (actual.isEmpty() || !teacherStudentProcessSafe(actual, 262144)) {
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
-    let prefix = "StructuredOutput<arg_key>solution_cj</arg_key><arg_value>"
-    let suffix = "</arg_value>"
-    let prefixParts = texts[0].split(prefix)
-    if (prefixParts.size != 2 || !prefixParts[0].isEmpty()) {
-        throw IllegalArgumentException("candidate_test_evidence_invalid")
-    }
-    let suffixParts = prefixParts[1].split(suffix)
-    if (suffixParts.size != 2 || !suffixParts[1].isEmpty() ||
-        !teacherStudentProcessSafe(suffixParts[0], 8192)) {
-        throw IllegalArgumentException("candidate_test_evidence_invalid")
-    }
-    suffixParts[0]
+    actual
 }
 
 private func teacherStudentClaudeSolution(raw: String, model: String): String {
     try {
-        let value = JsonValue.fromStr(raw)
-        let terminal = teacherStudentClaudeTerminal(raw)
-        if (teacherValidationString(terminal, "type") != "result" ||
-            teacherValidationString(terminal, "subtype") != "success") {
-            return teacherStudentStructuredOutputFallback(value, model)
+        let events = teacherStudentCompletionEvents(raw)
+        var terminal: Option<JsonObject> = None; var terminalIndex: Int64 = -1
+        for (index in 0..events.size) {
+            if (teacherValidationString(events[index], "type") != "result") { continue }
+            match (terminal) { case Some(_) => throw IllegalArgumentException("candidate_test_evidence_invalid") case None => () }
+            terminal = Some<JsonObject>(events[index]); terminalIndex = index
         }
-        let isError = match (terminal.get("is_error")) {
+        let native = teacherStudentNativeStructuredResult(events, model)
+        match (terminal) {
+            case None =>
+                if (!native.ok || native.acknowledgementIndex != events.size - 1) {
+                    throw IllegalArgumentException(native.diagnostic)
+                }
+                return teacherStudentNormalizeActualEvidence(native.solution)
+            case Some(_) => ()
+        }
+        if (terminalIndex != events.size - 1) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
+        let terminalObject = terminal.getOrThrow()
+        if (teacherValidationString(terminalObject, "type") != "result" ||
+            teacherValidationString(terminalObject, "subtype") != "success") {
+            throw IllegalArgumentException("candidate_test_evidence_invalid")
+        }
+        let isError = match (terminalObject.get("is_error")) {
             case Some(value) => value.asBool().getValue()
             case None => true
         }
         if (isError) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-        let usage = terminal.get("modelUsage").getOrThrow().asObject()
+        let usage = terminalObject.get("modelUsage").getOrThrow().asObject()
         let observedModel = match (usage.get(model)) { case Some(_) => true; case None => false }
         if (usage.getFields().size != 1 || !observedModel) {
             throw IllegalArgumentException("student_validation_identity_mismatch")
         }
-        let structured = terminal.get("structured_output").getOrThrow().asObject()
+        let structured = terminalObject.get("structured_output").getOrThrow().asObject()
         if (structured.getFields().size != 1) {
             throw IllegalArgumentException("candidate_test_evidence_invalid")
         }
         let solution = teacherValidationString(structured, "solution_cj")
-        let actualEvidence = if (solution.startsWith("{")) {
-            let evidence = JsonValue.fromStr(solution).asObject()
-            if (evidence.getFields().size != 1) {
-                throw IllegalArgumentException("candidate_test_evidence_invalid")
-            }
-            teacherValidationString(evidence, "actualEvidence")
-        } else { solution }
-        if (!teacherStudentProcessSafe(actualEvidence, 8192)) {
+        let actualEvidence = teacherStudentNormalizeActualEvidence(solution)
+        if (native.present && (!native.ok || native.solution != solution)) {
             throw IllegalArgumentException("candidate_test_evidence_invalid")
         }
         actualEvidence

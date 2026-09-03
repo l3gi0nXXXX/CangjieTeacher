@@ -12,9 +12,13 @@ private class CombineStudentExecutor <: TeacherAssetFixtureExecutor {
         "sha256:${teacherStableHash("combine-control")}",
         "sha256:${teacherStableHash("combine-prompt")}")
     public var calls: Int64 = 0
+    public var identityMismatch = false
     public let hashes = ArrayList<String>()
     public func executorKind(): String { "student_completion_non_humaneval" }
-    public func providerIdentityHash(): String { identity.identityHash }
+    public func providerIdentityHash(): String {
+        if (identityMismatch) { "sha256:${String(Array<Rune>(64, repeat: r'f'))}" }
+        else { identity.identityHash }
+    }
     public func modelVersion(): String { identity.modelVersion }
     public func validationIdentity(): TeacherValidationIdentity { identity }
     public func execute(target: TeacherAssetValidationTarget,
@@ -114,6 +118,62 @@ private func combineSibling(root: String, base: TeacherContextBaseStateV2,
 
 @Test
 public class TeacherContextCandidateCombineTest {
+    @TestCase public func revalidatesOneRulesCandidateWithoutSemanticDrift(): Unit {
+        let root = "/tmp/teacher-revalidate-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path(root), recursive: true)
+            let prepared = combinePrepare(root); let oldExecutor = CombineStudentExecutor()
+            let source = combineSibling(root, prepared[0], prepared[1], 1, oldExecutor)
+            let sourceCandidate = parseTeacherContextCandidateSetDirectoryV2(root, source,
+                baseContextRoot: "${root}/base-context")
+            let executor = CombineStudentExecutor()
+            let revalidated = revalidateTeacherContextCandidateSetV2(
+                TeacherContextCandidateCombineRequestV2(root, [source], "${root}/base-context",
+                    prepared[1], combineFixtures(), executor, "revalidated-unicode", "${root}/exports"))
+            @Expect(revalidated.rules.visibleContent, sourceCandidate.rules.visibleContent)
+            @Expect(revalidated.rules.hash, sourceCandidate.rules.hash)
+            @Expect(revalidated.classificationManifestHash, sourceCandidate.classificationManifestHash)
+            @Expect(executor.calls, combineFixtures().size)
+            for (file in revalidated.rules.files) {
+                if (file.path.endsWith("/execution.json")) {
+                    @Expect(file.content.contains(executor.providerIdentityHash()), true)
+                }
+            }
+            var existsDiagnostic = ""
+            try { _ = revalidateTeacherContextCandidateSetV2(
+                TeacherContextCandidateCombineRequestV2(root, [source], "${root}/base-context",
+                    prepared[1], combineFixtures(), CombineStudentExecutor(),
+                    "revalidated-unicode", "${root}/exports")) }
+            catch (e: Exception) { existsDiagnostic = e.message }
+            @Expect(existsDiagnostic, "candidate_output_exists")
+
+            let mismatchExecutor = CombineStudentExecutor(); mismatchExecutor.identityMismatch = true
+            var identityDiagnostic = ""
+            try { _ = revalidateTeacherContextCandidateSetV2(
+                TeacherContextCandidateCombineRequestV2(root, [source], "${root}/base-context",
+                    prepared[1], combineFixtures(), mismatchExecutor,
+                    "identity-mismatch", "${root}/exports")) }
+            catch (e: Exception) { identityDiagnostic = e.message }
+            @Expect(identityDiagnostic, "student_validation_identity_mismatch")
+
+            let badFixtures = combineFixtures()
+            badFixtures[0] = TeacherAssetFixture("combine-unit", "unit",
+                "non_humaneval_experiment", "Unit text boundary.", "wrong")
+            var fixtureDiagnostic = ""
+            try { _ = revalidateTeacherContextCandidateSetV2(
+                TeacherContextCandidateCombineRequestV2(root, [source], "${root}/base-context",
+                    prepared[1], badFixtures, CombineStudentExecutor(),
+                    "fixture-mismatch", "${root}/exports")) }
+            catch (e: Exception) { fixtureDiagnostic = e.message }
+            @Expect(fixtureDiagnostic, "candidate_test_evidence_invalid")
+
+            let parsed = parseTeacherCliOptions(["failure-assets-revalidate",
+                "--source-export", source, "--run-id", "revalidated-cli"])
+            @Expect(parsed.command, "failure-assets-revalidate")
+            @Expect(parsed.sourceExport, source)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
     @TestCase public func combinesThreeRulesWithFreshExecutionAndRepeatableCliParsing(): Unit {
         let root = "/tmp/teacher-combine-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
         try {
