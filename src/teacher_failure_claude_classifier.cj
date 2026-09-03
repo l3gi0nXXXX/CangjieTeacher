@@ -104,27 +104,35 @@ public func executeTeacherFailureClaudeClassifier(args: Array<String>,
         "the failure violates an evaluator-owned completion-only boundary, use rules_gap/missing_global_invariant only. " +
         "Never reveal case identifiers, hidden tests, reference " +
         "solutions, credentials, or local paths. Request:\n" + raw.trimAscii()
-    let process = executor.execute(TeacherCommandSpec(claudeExecutable,
-        ["-p", prompt, "--bare", "--tools", "", "--disable-slash-commands",
-         "--setting-sources", "", "--max-turns", "1", "--verbose",
-         "--no-session-persistence", "--model", FAILURE_CLAUDE_MODEL,
-         "--output-format", "json", "--strict-mcp-config", "--mcp-config",
-         "{\"mcpServers\":{}}", "--json-schema", schema,
-         "--dangerously-skip-permissions"], workspace,
-        env: failureClaudeProviderEnvironment(), timeoutMillis: timeoutMillis))
-    if (process.timedOut) { result.diagnostic = "classifier_timeout"; return result }
-    if (process.exitCode != 0) { result.diagnostic = "classifier_process_failed"; return result }
-    if (process.output == "invalid_response_encoding") { result.diagnostic = "invalid_response_encoding"; return result }
-    if (process.output.toArray().size > FAILURE_CLAUDE_OUTPUT_MAX_BYTES) { result.diagnostic = "classifier_output_too_large"; return result }
-    let model = try { failureClaudeTerminal(process.output) } catch (e: IllegalArgumentException) {
-        result.diagnostic = e.message; return result
+    var structuredAttempt: Int64 = 0
+    while (structuredAttempt < 2) {
+        let process = executor.execute(TeacherCommandSpec(claudeExecutable,
+            ["-p", prompt, "--bare", "--tools", "", "--disable-slash-commands",
+             "--setting-sources", "", "--max-turns", "1", "--verbose",
+             "--no-session-persistence", "--model", FAILURE_CLAUDE_MODEL,
+             "--output-format", "json", "--strict-mcp-config", "--mcp-config",
+             "{\"mcpServers\":{}}", "--json-schema", schema,
+             "--dangerously-skip-permissions"], workspace,
+            env: failureClaudeProviderEnvironment(), timeoutMillis: timeoutMillis))
+        if (process.timedOut) { result.diagnostic = "classifier_timeout"; return result }
+        if (process.exitCode != 0) { result.diagnostic = "classifier_process_failed"; return result }
+        if (process.output == "invalid_response_encoding") { result.diagnostic = "invalid_response_encoding"; return result }
+        if (process.output.toArray().size > FAILURE_CLAUDE_OUTPUT_MAX_BYTES) { result.diagnostic = "classifier_output_too_large"; return result }
+        let model = try { failureClaudeTerminal(process.output) } catch (e: IllegalArgumentException) {
+            result.diagnostic = e.message; return result
+        }
+        let response = try { failureClaudeSeal(hash, model) } catch (e: IllegalArgumentException) {
+            if (e.message == "response_contract_invalid" && structuredAttempt == 0) {
+                structuredAttempt += 1
+                continue
+            }
+            result.diagnostic = e.message; return result
+        }
+        try { _ = teacherAtomicWrite(output, response + "\n") }
+        catch (_: Exception) { result.diagnostic = "response_write_failed"; return result }
+        result.ok = true; result.diagnostic = "ok"; return result
     }
-    let response = try { failureClaudeSeal(hash, model) } catch (e: IllegalArgumentException) {
-        result.diagnostic = e.message; return result
-    }
-    try { _ = teacherAtomicWrite(output, response + "\n") }
-    catch (_: Exception) { result.diagnostic = "response_write_failed"; return result }
-    result.ok = true; result.diagnostic = "ok"; result
+    result.diagnostic = "response_contract_invalid"; result
 }
 
 private func failureClaudeProviderEnvironment(): Array<(String, String)> {

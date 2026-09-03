@@ -13,10 +13,12 @@ private class FailureProviderFake <: TeacherCommandExecutor {
     public var observedArgs: Array<String> = Array<String>()
     public var observedExecutable = ""
     public var observedEnv: Array<(String, String)> = Array<(String, String)>()
+    public var calls: Int64 = 0
     public init(mode!: String = "ok", classification!: String = failureRulesJson()) {
         this.mode = mode; this.classification = classification
     }
     public func execute(spec: TeacherCommandSpec): TeacherProcessResult {
+        calls += 1
         observedArgs = spec.args
         observedExecutable = spec.executable
         observedEnv = spec.env
@@ -36,7 +38,12 @@ private class FailureProviderFake <: TeacherCommandExecutor {
             else { _ = teacherAtomicWrite(path, if (mode == "malformed") { "{" } else { classification }) }
             return TeacherProcessResult(0, "ignored")
         }
-        let structured = if (mode == "malformed") { "{" } else { classification }
+        let invalidContract = "{\"gapKind\":\"procedure_rules_gap\",\"knowledgeEligible\":true," +
+            "\"skillEligible\":true,\"rulesEligible\":true," +
+            "\"classificationReasonCode\":\"multiple_reusable_gaps\"}"
+        let structured = if (mode == "malformed") { "{" }
+            else if (mode == "contract_then_ok" && calls == 1 || mode == "contract_twice") { invalidContract }
+            else { classification }
         if (mode == "invalid_utf8") { return TeacherProcessResult(0, "invalid_response_encoding") }
         let terminal = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false," +
             "\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":${structured}}"
@@ -92,6 +99,49 @@ private func prepareFailureRoot(tag: String): (String, String, String) {
 
 @Test
 public class TeacherFailureProviderClassifierTest {
+    // CSR-UT-01 / CSR-POS-01 / CSR-NEG-01: retry only a structurally valid JSON
+    // object whose eligibility/reason tuple violates the sealed classification contract.
+    @TestCase public func claudeAdapterBoundsStructuredContractRetry(): Unit {
+        let direct = prepareFailureRoot("structured-retry-direct")
+        let positive = prepareFailureRoot("structured-retry-positive")
+        let negative = prepareFailureRoot("structured-retry-negative")
+        let boundary = prepareFailureRoot("structured-retry-boundary")
+        try {
+            let oneCall = FailureProviderFake()
+            @Expect(executeTeacherFailureClaudeClassifier(
+                ["--request", direct[1], "--output", direct[2]], executor: oneCall,
+                claudeExecutable: "/fake/claude", timeoutMillis: 1000).ok, true)
+            @Expect(oneCall.calls, 1)
+
+            let recovered = FailureProviderFake(mode: "contract_then_ok")
+            let result = executeTeacherFailureClaudeClassifier(
+                ["--request", positive[1], "--output", positive[2]], executor: recovered,
+                claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+            @Expect(result.ok, true); @Expect(result.diagnostic, "ok"); @Expect(recovered.calls, 2)
+            @Expect(parseTeacherFailureAssetClassifierResponse(
+                teacherReadUtf8File(positive[2]).trimAscii()).gapKind, "rules_gap")
+
+            let rejected = FailureProviderFake(mode: "contract_twice")
+            let failed = executeTeacherFailureClaudeClassifier(
+                ["--request", negative[1], "--output", negative[2]], executor: rejected,
+                claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+            @Expect(failed.ok, false); @Expect(failed.diagnostic, "response_contract_invalid")
+            @Expect(rejected.calls, 2); @Expect(exists(Path(negative[2])), false)
+
+            let processFailure = FailureProviderFake(mode: "nonzero")
+            let failClosed = executeTeacherFailureClaudeClassifier(
+                ["--request", boundary[1], "--output", boundary[2]], executor: processFailure,
+                claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+            @Expect(failClosed.diagnostic, "classifier_process_failed")
+            @Expect(processFailure.calls, 1); @Expect(exists(Path(boundary[2])), false)
+        } finally {
+            try { remove(Path(direct[0]), recursive: true) } catch (_: Exception) {}
+            try { remove(Path(positive[0]), recursive: true) } catch (_: Exception) {}
+            try { remove(Path(negative[0]), recursive: true) } catch (_: Exception) {}
+            try { remove(Path(boundary[0]), recursive: true) } catch (_: Exception) {}
+        }
+    }
+
     // CPE-UT-01 / CPE-POS-01 / CPE-NEG-01 / CPE-BND-01 / CPE-HIST-01:
     // classifier-B receives the configured GLM endpoint through Claude's supported
     // process environment without exposing either value in argv or diagnostics.
