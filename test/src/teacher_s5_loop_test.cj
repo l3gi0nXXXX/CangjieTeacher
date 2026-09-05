@@ -425,6 +425,25 @@ public class TeacherS5LoopTest {
         @Expect(auditTextAgainstProtectedArtifacts(leakedPayload, [protectedPayload]).passed, false)
     }
 
+    // TLA-LOCAL-01/02/03: fuzzy grams distributed across distant lanes do not
+    // form one near-copy, while a local edit and the exact split-leak gate stay protected.
+    @TestCase public func fuzzyAuthoritySimilarityRequiresOneLocalMaterialWindow(): Unit {
+        let protectedArtifact = "abcdefghijklmnopqrstuvwx"
+        let laneOne = "abcdefgh unrelated material"
+        let laneTwo = "ijklmnop separate material"
+        let laneThree = "qrstuvwx independent material"
+        @Expect(teacherProtectedArtifactSimilar(laneOne, protectedArtifact), false)
+        @Expect(teacherProtectedArtifactSimilar(laneTwo, protectedArtifact), false)
+        @Expect(teacherProtectedArtifactSimilar(laneThree, protectedArtifact), false)
+        @Expect(auditCombinedTextAgainstProtectedArtifacts([laneOne, laneTwo, laneThree],
+            [protectedArtifact]).passed, true)
+        @Expect(teacherProtectedArtifactSimilar("abcdefghijklmnopqrstuXwx", protectedArtifact), true)
+
+        let splitExact = "prefix safe skill middle protected"
+        @Expect(teacherProtectedArtifactSimilar(
+            "safe rule prefix\nsafe skill middle\nprotected suffix", splitExact), true)
+    }
+
     // S5-NEG-01: every Student-visible candidate field, including atom-test
     // sources and serialized bundle metadata, is checked against authority.
     @TestCase public func candidateAllStudentVisibleFieldsUseOneAuthorityGate(): Unit {

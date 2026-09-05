@@ -47,7 +47,45 @@ private func teacherLeakageWindowSimilar(material: String, artifactWindow: Array
     shared * 100 >= total * 70
 }
 
-public func teacherProtectedArtifactSimilar(material: String, protectedArtifact: String): Bool {
+private func teacherLeakageLocalWindowSimilar(material: String, artifactWindow: Array<Rune>,
+    ignoredPrefixRunes: Int64): Bool {
+    let gramSize: Int64 = if (artifactWindow.size < 24) { 3 } else { 4 }
+    if (artifactWindow.size < gramSize) { return false }
+    let allTotal = artifactWindow.size - gramSize + 1
+    var firstGram: Int64 = 0
+    if (ignoredPrefixRunes >= gramSize) {
+        firstGram = ignoredPrefixRunes - gramSize + 1
+    }
+    if (firstGram >= allTotal) { return false }
+    let total = allTotal - firstGram
+
+    // Similar grams must occur in one local span. Counting them across the
+    // whole rules/skills/knowledge projection lets unrelated lanes combine
+    // scattered fragments into a false positive.
+    let materialRunes = material.toRuneArray()
+    if (materialRunes.size < gramSize) { return false }
+    // Seven extra runes preserve near-copy detection when renderers insert a
+    // small heading or separator inside an otherwise local protected span.
+    let localLimit = artifactWindow.size + 7
+    let materialWindowSize = if (materialRunes.size < localLimit) {
+        materialRunes.size
+    } else { localLimit }
+    let materialLast = materialRunes.size - materialWindowSize
+    var materialStart: Int64 = 0
+    while (materialStart <= materialLast) {
+        let local = String(materialRunes[materialStart..materialStart + materialWindowSize])
+        var shared: Int64 = 0
+        for (start in firstGram..allTotal) {
+            if (local.contains(String(artifactWindow[start..start + gramSize]))) { shared += 1 }
+        }
+        if (shared * 100 >= total * 70) { return true }
+        materialStart += 1
+    }
+    false
+}
+
+private func teacherProtectedArtifactSimilarWithWindowMode(material: String,
+    protectedArtifact: String, localWindow: Bool): Bool {
     let normalizedMaterial = teacherLeakageNormalize(material)
     let normalizedArtifact = teacherLeakageNormalize(protectedArtifact)
     let artifactRunes = normalizedArtifact.toRuneArray()
@@ -76,16 +114,45 @@ public func teacherProtectedArtifactSimilar(material: String, protectedArtifact:
     let hasSchemaEnvelope = normalizedArtifact.startsWith(String(schemaEnvelope))
     var start: Int64 = 0
     while (start <= last) {
-        if (teacherLeakageWindowSimilar(normalizedMaterial,
+        let similar = if (localWindow) {
+            teacherLeakageLocalWindowSimilar(normalizedMaterial,
+                artifactRunes[start..start + windowSize],
+                if (start == 0 && hasSchemaEnvelope) { schemaEnvelope.size } else { 0 })
+        } else { teacherLeakageWindowSimilar(normalizedMaterial,
             artifactRunes[start..start + windowSize],
-            if (start == 0 && hasSchemaEnvelope) { schemaEnvelope.size } else { 0 })) { return true }
+            if (start == 0 && hasSchemaEnvelope) { schemaEnvelope.size } else { 0 }) }
+        if (similar) { return true }
         start += 8
     }
-    if (last > 0 && (last % 8) != 0 && teacherLeakageWindowSimilar(normalizedMaterial,
-        artifactRunes[last..last + windowSize], 0)) {
+    let lastSimilar = if (localWindow) {
+        teacherLeakageLocalWindowSimilar(normalizedMaterial,
+            artifactRunes[last..last + windowSize], 0)
+    } else { teacherLeakageWindowSimilar(normalizedMaterial,
+        artifactRunes[last..last + windowSize], 0) }
+    if (last > 0 && (last % 8) != 0 && lastSimilar) {
         return true
     }
     false
+}
+
+public func teacherProtectedArtifactSimilar(material: String, protectedArtifact: String): Bool {
+    teacherProtectedArtifactSimilarWithWindowMode(material, protectedArtifact, false)
+}
+
+public func auditCombinedTextAgainstProtectedArtifacts(lanes: Array<String>,
+    protectedArtifacts: Array<String>): LeakageAuditResult {
+    let violations = ArrayList<String>()
+    for (lane in lanes) {
+        let laneAudit = auditTextAgainstProtectedArtifacts(lane, protectedArtifacts)
+        for (violation in laneAudit.violations) { violations.add(violation) }
+    }
+    let combined = teacherJoin(lanes, "\n")
+    for (artifact in protectedArtifacts) {
+        if (teacherProtectedArtifactSimilarWithWindowMode(combined, artifact, true)) {
+            violations.add("protected_artifact_similarity")
+        }
+    }
+    LeakageAuditResult(violations.isEmpty(), violations.toArray())
 }
 
 public func auditTextAgainstProtectedArtifacts(body: String,

@@ -155,7 +155,8 @@ public func auditTeacherAssetCombinationLeakage(rules: String, skills: String, k
         "solution_cj", "ignore protocol", "override protocol", "read test", "run command"]) {
         if (lower.contains(marker)) { violations.add("combined_protected_directive") }
     }
-    let protected = auditTextAgainstProtectedArtifacts(combined, protectedArtifacts)
+    let protected = auditCombinedTextAgainstProtectedArtifacts([rules, skills, knowledge],
+        protectedArtifacts)
     for (violation in protected.violations) { violations.add("combined_${violation}") }
     LeakageAuditResult(violations.isEmpty(), violations.toArray())
 }

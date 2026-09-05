@@ -1492,6 +1492,11 @@ public class TeacherFailureAssetOrchestratorTest {
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
 
         let internal = s2InternalClassification("all_assets_gap", true, true, true, "multiple_reusable_gaps")
+        // TLA-PIPE-03: unrelated lanes cannot pool distant fuzzy grams into
+        // one protected window; the exact split-leak case below still fails closed.
+        @Expect(auditTeacherAssetCombinationLeakage("abcdefgh unrelated material",
+            "ijklmnop separate material", "qrstuvwx independent material",
+            ["abcdefghijklmnopqrstuvwx"]).passed, true)
         var leakRejected = ""
         let source = buildTeacherContextSourceManifest("independent_sources", [
             "sha256:${teacherStableHash("official Cangjie Rune docs")}",
