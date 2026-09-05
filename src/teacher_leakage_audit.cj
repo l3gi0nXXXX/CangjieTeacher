@@ -62,13 +62,17 @@ public func teacherProtectedArtifactSimilar(material: String, protectedArtifact:
 
     let windowSize: Int64 = if (artifactRunes.size < 24) { artifactRunes.size } else { 24 }
     let last = artifactRunes.size - windowSize
-    var start: Int64 = 0
+    // JSON artifacts commonly share only the schema envelope. Starting the
+    // fuzzy window at that generic key can make unrelated schemas look alike;
+    // later windows still protect every distinctive payload field and value.
+    let firstWindowStart: Int64 = if (normalizedArtifact.startsWith("\"schemaversion\"")) { 8 } else { 0 }
+    var start: Int64 = firstWindowStart
     while (start <= last) {
         if (teacherLeakageWindowSimilar(normalizedMaterial,
             artifactRunes[start..start + windowSize])) { return true }
         start += 8
     }
-    if (last > 0 && (last % 8) != 0 &&
+    if (last >= firstWindowStart && last > 0 && (last % 8) != 0 &&
         teacherLeakageWindowSimilar(normalizedMaterial, artifactRunes[last..last + windowSize])) {
         return true
     }

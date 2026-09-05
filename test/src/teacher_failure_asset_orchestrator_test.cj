@@ -1476,6 +1476,19 @@ public class TeacherFailureAssetOrchestratorTest {
                     "", [])) }
             catch (e: Exception) { frozenAuthority = e.message }
             @Expect(frozenAuthority, "failure_knowledge_adapter_invalid")
+
+            // TLA-PIPE-01/02: JSON schema envelopes are not protected content,
+            // but an exact frozen-reference payload remains blocked.
+            let schemaAuditScope = "{\"schemaVersion\":\"teacher-protected-audit-scope-v1\"," +
+                "\"allowedContent\":\"public reusable material\",\"forbiddenContent\":[\"private input\"]}"
+            let safeFrozen = FrozenTeacherFailureKnowledgeAdapter().buildIndependent(
+                TeacherFailureKnowledgeRequest("frozen", "", "", independentAtom[1], "", [schemaAuditScope]))
+            @Expect(safeFrozen.reference.raw, independentAtom[1])
+            var frozenLeak = ""
+            try { _ = FrozenTeacherFailureKnowledgeAdapter().buildIndependent(
+                TeacherFailureKnowledgeRequest("frozen", "", "", independentAtom[1], "", [independentAtom[1]])) }
+            catch (e: Exception) { frozenLeak = e.message }
+            @Expect(frozenLeak, "protected_asset_combination")
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
 
         let internal = s2InternalClassification("all_assets_gap", true, true, true, "multiple_reusable_gaps")

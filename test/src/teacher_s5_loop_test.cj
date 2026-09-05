@@ -403,6 +403,24 @@ public class TeacherS5LoopTest {
         @Expect(teacherProtectedArtifactSimilar("Iterate Rune values safely.", "Rune"), false)
     }
 
+    // TLA-JSON-01/02: a generic JSON schema envelope is not evidence of
+    // leakage, while distinctive protected payload after that envelope is.
+    @TestCase public func jsonSchemaEnvelopeDoesNotCauseProtectedArtifactFalsePositive(): Unit {
+        let frozenReference = "{\"schemaVersion\":\"ckb-frozen-knowledge-reference-v1\"," +
+            "\"knowledgeCandidateHash\":\"sha256:0123456789abcdef\",\"assetLineage\":\"independent\"}"
+        let auditScope = "{\"schemaVersion\":\"teacher-protected-audit-scope-v1\"," +
+            "\"allowedContent\":\"public reusable material\",\"forbiddenContent\":[\"private input\"]}"
+        @Expect(teacherProtectedArtifactSimilar(frozenReference, auditScope), false)
+        @Expect(auditTextAgainstProtectedArtifacts(frozenReference, [auditScope]).passed, true)
+
+        let protectedPayload = "{\"schemaVersion\":\"teacher-protected-audit-scope-v1\"," +
+            "\"forbiddenContent\":\"privateAlpha privateBravo privateCharlie privateDelta 中文🙂\"}"
+        let leakedPayload = "{\"schemaVersion\":\"ckb-frozen-knowledge-reference-v1\"," +
+            "\"notes\":\"privateAlpha privateBravo privateCharlie privateDelta 中文🙂\"}"
+        @Expect(teacherProtectedArtifactSimilar(leakedPayload, protectedPayload), true)
+        @Expect(auditTextAgainstProtectedArtifacts(leakedPayload, [protectedPayload]).passed, false)
+    }
+
     // S5-NEG-01: every Student-visible candidate field, including atom-test
     // sources and serialized bundle metadata, is checked against authority.
     @TestCase public func candidateAllStudentVisibleFieldsUseOneAuthorityGate(): Unit {
