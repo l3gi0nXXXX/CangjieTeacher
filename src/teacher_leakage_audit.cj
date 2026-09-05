@@ -29,12 +29,19 @@ private func teacherLeakageNormalize(value: String): String {
     teacherJoin(parts.toArray(), " ")
 }
 
-private func teacherLeakageWindowSimilar(material: String, artifactWindow: Array<Rune>): Bool {
+private func teacherLeakageWindowSimilar(material: String, artifactWindow: Array<Rune>,
+    ignoredPrefixRunes: Int64): Bool {
     let gramSize: Int64 = if (artifactWindow.size < 24) { 3 } else { 4 }
     if (artifactWindow.size < gramSize) { return false }
-    let total = artifactWindow.size - gramSize + 1
+    let allTotal = artifactWindow.size - gramSize + 1
+    var firstGram: Int64 = 0
+    if (ignoredPrefixRunes >= gramSize) {
+        firstGram = ignoredPrefixRunes - gramSize + 1
+    }
+    if (firstGram >= allTotal) { return false }
+    let total = allTotal - firstGram
     var shared: Int64 = 0
-    for (start in 0..total) {
+    for (start in firstGram..allTotal) {
         if (material.contains(String(artifactWindow[start..start + gramSize]))) { shared += 1 }
     }
     shared * 100 >= total * 70
@@ -65,15 +72,17 @@ public func teacherProtectedArtifactSimilar(material: String, protectedArtifact:
     // JSON artifacts commonly share only the schema envelope. Starting the
     // fuzzy window at that generic key can make unrelated schemas look alike;
     // later windows still protect every distinctive payload field and value.
-    let firstWindowStart: Int64 = if (normalizedArtifact.startsWith("\"schemaversion\"")) { 8 } else { 0 }
-    var start: Int64 = firstWindowStart
+    let schemaEnvelope = "\"schemaversion\" \"".toRuneArray()
+    let hasSchemaEnvelope = normalizedArtifact.startsWith(String(schemaEnvelope))
+    var start: Int64 = 0
     while (start <= last) {
         if (teacherLeakageWindowSimilar(normalizedMaterial,
-            artifactRunes[start..start + windowSize])) { return true }
+            artifactRunes[start..start + windowSize],
+            if (start == 0 && hasSchemaEnvelope) { schemaEnvelope.size } else { 0 })) { return true }
         start += 8
     }
-    if (last >= firstWindowStart && last > 0 && (last % 8) != 0 &&
-        teacherLeakageWindowSimilar(normalizedMaterial, artifactRunes[last..last + windowSize])) {
+    if (last > 0 && (last % 8) != 0 && teacherLeakageWindowSimilar(normalizedMaterial,
+        artifactRunes[last..last + windowSize], 0)) {
         return true
     }
     false

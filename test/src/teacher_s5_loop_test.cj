@@ -413,6 +413,10 @@ public class TeacherS5LoopTest {
         @Expect(teacherProtectedArtifactSimilar(frozenReference, auditScope), false)
         @Expect(auditTextAgainstProtectedArtifacts(frozenReference, [auditScope]).passed, true)
 
+        let shortJsonArtifact = "{\"schemaVersion\":\"amberfox\"}"
+        let shortJsonEdit = "{\"schemaVersion\":\"amberfoX\"}"
+        @Expect(teacherProtectedArtifactSimilar(shortJsonEdit, shortJsonArtifact), true)
+
         let protectedPayload = "{\"schemaVersion\":\"teacher-protected-audit-scope-v1\"," +
             "\"forbiddenContent\":\"privateAlpha privateBravo privateCharlie privateDelta 中文🙂\"}"
         let leakedPayload = "{\"schemaVersion\":\"ckb-frozen-knowledge-reference-v1\"," +
