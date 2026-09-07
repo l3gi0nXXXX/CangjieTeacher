@@ -67,16 +67,38 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
         let envelope = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false," +
             "\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":${structured}}"
         let padding = String(Array<Rune>(streamPaddingSize, repeat: r'x'))
+        let wrappedMode = structuredFallbackMode.startsWith("wrapped")
         let initEvent = "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"" +
-            if (structuredFallbackMode == "wrong-model") { "other-model" } else { "GLM-5.2" } +
+            if (structuredFallbackMode == "wrong-model" ||
+                structuredFallbackMode == "wrapped-wrong-model") { "other-model" } else { "GLM-5.2" } +
             "\",\"padding\":\"${padding}\"}"
         let input = if (structuredFallbackMode == "extra") {
             "{\"solution_cj\":\"positive_passed\",\"extra\":true}"
-        } else { "{\"solution_cj\":\"positive_passed\"}" }
-        let toolName = if (structuredFallbackMode == "tool") { "Bash" } else { "StructuredOutput" }
+        } else if (wrappedMode && structuredFallbackMode != "wrapped-input") { "{}" }
+        else { "{\"solution_cj\":\"positive_passed\"}" }
+        let wrappedName = if (structuredFallbackMode == "wrapped-malformed") { "{malformed" }
+        else if (structuredFallbackMode == "wrapped-wrong-name") {
+            "{\\\"name\\\":\\\"Bash\\\",\\\"arguments\\\":{\\\"solution_cj\\\":\\\"positive_passed\\\"}}"
+        } else if (structuredFallbackMode == "wrapped-extra-wrapper") {
+            "{\\\"name\\\":\\\"StructuredOutput\\\",\\\"arguments\\\":{\\\"solution_cj\\\":\\\"positive_passed\\\"},\\\"extra\\\":true}"
+        } else if (structuredFallbackMode == "wrapped-extra-arguments") {
+            "{\\\"name\\\":\\\"StructuredOutput\\\",\\\"arguments\\\":{\\\"solution_cj\\\":\\\"positive_passed\\\",\\\"extra\\\":true}}"
+        } else if (structuredFallbackMode == "wrapped-empty") {
+            "{\\\"name\\\":\\\"StructuredOutput\\\",\\\"arguments\\\":{\\\"solution_cj\\\":\\\"\\\"}}"
+        } else {
+            "{\\\"name\\\":\\\"StructuredOutput\\\",\\\"arguments\\\":{\\\"solution_cj\\\":\\\"positive_passed\\\"}}"
+        }
+        let toolName = if (wrappedMode) { wrappedName }
+            else if (structuredFallbackMode == "tool") { "Bash" } else { "StructuredOutput" }
+        let assistantModel = if (structuredFallbackMode == "wrapped-wrong-model") {
+            "other-model"
+        } else { "glm-5.2" }
+        let extraTool = if (structuredFallbackMode == "wrapped-multiple") {
+            ",{\"type\":\"tool_use\",\"name\":\"Bash\",\"id\":\"native-2\",\"input\":{}}"
+        } else { "" }
         let tool = "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\"," +
-            "\"model\":\"glm-5.2\",\"content\":[{\"type\":\"tool_use\",\"name\":\"${toolName}\"," +
-            "\"id\":\"native-1\",\"input\":${input}}]}}"
+            "\"model\":\"${assistantModel}\",\"content\":[{\"type\":\"tool_use\",\"name\":\"${toolName}\"," +
+            "\"id\":\"native-1\",\"input\":${input}}${extraTool}]}}"
         let ack = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{" +
             "\"type\":\"tool_result\",\"tool_use_id\":\"native-1\",\"content\":\"" +
             if (structuredFallbackMode == "wrong-subtype") { "forged" } else {
@@ -84,7 +106,9 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
         let fallback = if (structuredFallbackMode == "duplicate") {
             "[${initEvent},${tool},${tool},${ack}]"
         } else { "[${initEvent},${tool},${ack}]" }
-        let output = if (!structuredFallbackMode.isEmpty()) { fallback }
+        let wrappedTerminal = "{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"is_error\":true}"
+        let output = if (wrappedMode) { "[${initEvent},${tool},${wrappedTerminal}]" }
+            else if (!structuredFallbackMode.isEmpty()) { fallback }
             else if (malformed) { "{malformed" }
             else if (duplicateTerminal) { "[${initEvent},${envelope},${envelope}]" }
             else if (trailingAfterTerminal) { "[${initEvent},${envelope},${initEvent}]" }
@@ -216,6 +240,18 @@ public class TeacherFailureAssetTestExecutorTest {
                 fallbackExecutor, target)[0]
             @Expect(fallbackResult.passed, true)
             @Expect(fallbackResult.exitCode, Int64(0))
+
+            Directory.create(Path("${root}/workspace-wrapped-name-fallback"), recursive: true)
+            let wrappedRunner = R6StudentVerifierRunner()
+            wrappedRunner.structuredFallbackMode = "wrapped"; wrappedRunner.exitCode = 9
+            let wrappedExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                "${canonical}/workspace-wrapped-name-fallback", "${canonical}/completion-control.json",
+                identity, executor: wrappedRunner)
+            let wrappedResult = executeTeacherAssetFixtureBundle([s2Fixtures()[0]],
+                wrappedExecutor, target)[0]
+            @Expect(wrappedResult.passed, true)
+            @Expect(wrappedResult.actualEvidence, "positive_passed")
+            @Expect(wrappedResult.exitCode, Int64(0))
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 
@@ -381,7 +417,15 @@ public class TeacherFailureAssetTestExecutorTest {
                 ("extra", "candidate_test_evidence_invalid"),
                 ("tool", "candidate_test_evidence_invalid"),
                 ("wrong-subtype", "candidate_test_evidence_invalid"),
-                ("wrong-model", "student_validation_identity_mismatch")]) {
+                ("wrong-model", "student_validation_identity_mismatch"),
+                ("wrapped-extra-wrapper", "candidate_test_evidence_invalid"),
+                ("wrapped-extra-arguments", "candidate_test_evidence_invalid"),
+                ("wrapped-input", "candidate_test_evidence_invalid"),
+                ("wrapped-wrong-name", "candidate_test_evidence_invalid"),
+                ("wrapped-multiple", "candidate_test_evidence_invalid"),
+                ("wrapped-malformed", "candidate_test_evidence_invalid"),
+                ("wrapped-empty", "candidate_test_evidence_invalid"),
+                ("wrapped-wrong-model", "student_validation_identity_mismatch")]) {
                 Directory.create(Path("${root}/workspace-fallback-${mode}"), recursive: true)
                 let fallbackRunner = R6StudentVerifierRunner(); fallbackRunner.structuredFallbackMode = mode
                 let fallbackExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,

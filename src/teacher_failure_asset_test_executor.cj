@@ -479,10 +479,26 @@ private func teacherStudentCompletionEvents(raw: String): ArrayList<JsonObject> 
 private class TeacherStudentNativeStructuredResult {
     public var present = false
     public var ok = false
+    public var wrappedNameFallback = false
     public var solution = ""
     public var acknowledgementIndex: Int64 = -1
     public var diagnostic = "candidate_test_evidence_invalid"
     public init() {}
+}
+
+private func teacherStudentWrappedNameSolution(name: String,
+    input: JsonObject): Option<String> {
+    if (input.getFields().size != 0) { return None }
+    try {
+        let wrapper = JsonValue.fromStr(name).asObject()
+        if (wrapper.getFields().size != 2 ||
+            teacherValidationString(wrapper, "name") != "StructuredOutput") { return None }
+        let arguments = wrapper.get("arguments").getOrThrow().asObject()
+        if (arguments.getFields().size != 1) { return None }
+        let solution = teacherValidationString(arguments, "solution_cj")
+        if (solution.isEmpty() || !teacherStudentProcessSafe(solution, 262144)) { return None }
+        Some<String>(solution)
+    } catch (_: Exception) { None }
 }
 
 private func teacherStudentNativeStructuredResult(events: ArrayList<JsonObject>,
@@ -506,7 +522,11 @@ private func teacherStudentNativeStructuredResult(events: ArrayList<JsonObject>,
             let entry = value.asObject()
             if (teacherValidationString(entry, "type") != "tool_use") { continue }
             toolCount += 1
-            if (teacherValidationString(entry, "name") == "StructuredOutput" && content.size == 1) {
+            let entryName = teacherValidationString(entry, "name")
+            let entryInput = try { entry.get("input").getOrThrow().asObject() }
+                catch (_: Exception) { continue }
+            let wrappedSolution = teacherStudentWrappedNameSolution(entryName, entryInput)
+            if ((entryName == "StructuredOutput" || wrappedSolution.isSome()) && content.size == 1) {
                 nativeCount += 1; nativeIndex = index
                 nativeId = teacherValidationString(entry, "id")
                 let assistantModel = teacherValidationString(message, "model")
@@ -514,7 +534,11 @@ private func teacherStudentNativeStructuredResult(events: ArrayList<JsonObject>,
                     result.diagnostic = "student_validation_identity_mismatch"; return result
                 }
                 if (entry.getFields().size != 4) { return result }
-                nativeInput = Some<JsonObject>(entry.get("input").getOrThrow().asObject())
+                match (wrappedSolution) {
+                    case Some(solution) =>
+                        result.wrappedNameFallback = true; result.solution = solution
+                    case None => nativeInput = Some<JsonObject>(entryInput)
+                }
             }
         }
     }
@@ -523,6 +547,10 @@ private func teacherStudentNativeStructuredResult(events: ArrayList<JsonObject>,
         result.diagnostic = "student_validation_identity_mismatch"; return result
     }
     if (toolCount != 1 || nativeCount != 1 || nativeId.isEmpty() || initCount != 1) { return result }
+    if (result.wrappedNameFallback) {
+        result.ok = true; result.acknowledgementIndex = nativeIndex; result.diagnostic = "ok"
+        return result
+    }
     let input = match (nativeInput) { case Some(value) => value case None => return result }
     if (input.getFields().size != 1) { return result }
     let solution = teacherValidationString(input, "solution_cj")
@@ -568,7 +596,8 @@ private func teacherStudentClaudeSolution(raw: String, model: String): String {
         let native = teacherStudentNativeStructuredResult(events, model)
         match (terminal) {
             case None =>
-                if (!native.ok || native.acknowledgementIndex != events.size - 1) {
+                if (native.wrappedNameFallback || !native.ok ||
+                    native.acknowledgementIndex != events.size - 1) {
                     throw IllegalArgumentException(native.diagnostic)
                 }
                 return teacherStudentNormalizeActualEvidence(native.solution)
@@ -576,6 +605,17 @@ private func teacherStudentClaudeSolution(raw: String, model: String): String {
         }
         if (terminalIndex != events.size - 1) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
         let terminalObject = terminal.getOrThrow()
+        if (teacherValidationString(terminalObject, "subtype") == "error_max_turns") {
+            let isError = match (terminalObject.get("is_error")) {
+                case Some(value) => value.asBool().getValue()
+                case None => false
+            }
+            if (!isError || !native.wrappedNameFallback || !native.ok ||
+                native.acknowledgementIndex + 1 != terminalIndex) {
+                throw IllegalArgumentException(native.diagnostic)
+            }
+            return teacherStudentNormalizeActualEvidence(native.solution)
+        }
         if (teacherValidationString(terminalObject, "type") != "result" ||
             teacherValidationString(terminalObject, "subtype") != "success") {
             throw IllegalArgumentException("candidate_test_evidence_invalid")
@@ -596,7 +636,8 @@ private func teacherStudentClaudeSolution(raw: String, model: String): String {
         }
         let solution = teacherValidationString(structured, "solution_cj")
         let actualEvidence = teacherStudentNormalizeActualEvidence(solution)
-        if (native.present && (!native.ok || native.solution != solution)) {
+        if (native.wrappedNameFallback ||
+            (native.present && (!native.ok || native.solution != solution))) {
             throw IllegalArgumentException("candidate_test_evidence_invalid")
         }
         actualEvidence
