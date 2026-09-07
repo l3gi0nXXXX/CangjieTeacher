@@ -1031,6 +1031,45 @@ private func teacherV2CombineRuleFromFiles(files: Array<TeacherArtifactFile>, id
     catch (_: Exception) { throw IllegalArgumentException("candidate_lane_hash_mismatch") }
 }
 
+private func teacherV2CombineSkillFromFiles(files: Array<TeacherArtifactFile>, id: String,
+    executions: Array<TeacherAssetFixtureExecution>): (TeacherSkillCandidate, TeacherContextAssetOperation) {
+    try {
+        let object = JsonValue.fromStr(
+            teacherV2File(files, "${id}/candidate-manifest.json").trimAscii()).asObject()
+        let operationObject = JsonValue.fromStr(
+            teacherV2File(files, "${id}/operation.json").trimAscii()).asObject()
+        let fixtures = ArrayList<TeacherSkillFixture>()
+        for (execution in executions) {
+            if (!execution.passed || execution.fixtureHash != teacherAssetFixtureHash(execution.fixture) ||
+                execution.actualEvidence != execution.fixture.expectedEvidence ||
+                execution.transcriptHash !=
+                    "sha256:${teacherStableHash(teacherTranscriptSemantic(execution.transcript))}") {
+                throw IllegalArgumentException("candidate_test_evidence_invalid")
+            }
+            if (execution.fixture.kind == "unit") { continue }
+            fixtures.add(TeacherSkillFixture(execution.fixture.fixtureId, execution.fixture.content,
+                execution.actualEvidence, sourceClass: execution.fixture.sourceClass,
+                kind: execution.fixture.kind, fixturePath: "tests/${execution.fixture.fixtureId}.txt",
+                targetVersion: "1.0.0", benchmarkDerived: false, passed: true))
+        }
+        let evidence = "sha256:${teacherStableHash("candidate-revalidation")}"
+        let input = TeacherCompletionFailureInput("candidate-revalidation", "none", "none",
+            "completion-only-v1", evidence, "fail", "fail", "wrong_answer",
+            "candidate revalidation", "humaneval_164_derived", evidence)
+        let classification = TeacherFailureClassification(evidence, "mixed_gap", true, true, evidence)
+        let candidate = buildTeacherSkillCandidate(input, classification, id,
+            teacherV2String(object, "version"), teacherV2String(object, "title"),
+            teacherV2String(object, "procedure"), teacherV2String(object, "sourceCategory"),
+            teacherV2String(object, "applicability"), buildTeacherSkillTestBundle(fixtures.toArray()),
+            candidateOrigin: "p6_failure_derived")
+        let operation = TeacherContextAssetOperation("skills", id,
+            teacherV2String(operationObject, "operation"),
+            teacherV2String(operationObject, "expectedOldHash"), candidate.contentHash)
+        (candidate, operation)
+    } catch (e: IllegalArgumentException) { throw e }
+    catch (_: Exception) { throw IllegalArgumentException("candidate_lane_hash_mismatch") }
+}
+
 private func teacherV2CombineExecutionsPassed(values: Array<TeacherAssetFixtureExecution>): Bool {
     if (values.isEmpty()) { return false }
     for (value in values) {
@@ -1042,7 +1081,7 @@ private func teacherV2CombineExecutionsPassed(values: Array<TeacherAssetFixtureE
 }
 
 private func teacherV2RevalidationFixturesMatch(files: Array<TeacherArtifactFile>,
-    assetIds: Array<String>, fixtures: Array<TeacherAssetFixture>): Bool {
+    assetIds: Array<String>, fixtures: Array<TeacherAssetFixture>, lane!: String = "rules"): Bool {
     let expected = HashMap<String, String>()
     for (fixture in fixtures) {
         if (expected.contains(fixture.fixtureId)) { return false }
@@ -1052,7 +1091,9 @@ private func teacherV2RevalidationFixturesMatch(files: Array<TeacherArtifactFile
     for (assetId in assetIds) {
         var count: Int64 = 0
         for (file in files) {
-            if (!file.path.startsWith("${assetId}/tests/") ||
+            let fixturePrefix = if (lane == "rules") { "${assetId}/tests/" }
+                else { "${assetId}/executions/" }
+            if (!file.path.startsWith(fixturePrefix) ||
                 !file.path.endsWith("/fixture.json")) { continue }
             let object = try { JsonValue.fromStr(file.content.trimAscii()).asObject() }
                 catch (_: Exception) { return false }
@@ -1068,8 +1109,8 @@ private func teacherV2RevalidationFixturesMatch(files: Array<TeacherArtifactFile
     true
 }
 
-// Re-runs one sealed rules-only candidate against a new validation identity. The semantic
-// projection is reconstructed from its operations and must remain byte-for-byte unchanged.
+// Re-runs one sealed candidate's execution-bound lanes against a new validation identity.
+// Every semantic projection is reconstructed from its operations and must remain byte-for-byte unchanged.
 public func revalidateTeacherContextCandidateSetV2(
     request: TeacherContextCandidateCombineRequestV2): TeacherContextCandidateSetV2 {
     if (request.sourceExports.size != 1 ||
@@ -1095,10 +1136,12 @@ public func revalidateTeacherContextCandidateSetV2(
         request.sourceExports[0],
         baseContextRoot: request.baseContextRoot)
     if (candidate.validationLevel != "student_validated" ||
-        candidate.baseCompositeHash != base.compositeHash || !candidate.rules.eligible ||
-        candidate.skills.eligible || candidate.knowledge.eligible ||
-        candidate.skills.hash != base.skillsHash || candidate.knowledge.hash != base.knowledgeHash ||
-        candidate.knowledgeTargetVersion != base.knowledgeVersion ||
+        candidate.baseCompositeHash != base.compositeHash ||
+        (!candidate.rules.eligible && !candidate.skills.eligible) ||
+        (!candidate.rules.eligible && candidate.rules.hash != base.rulesHash) ||
+        (!candidate.skills.eligible && candidate.skills.hash != base.skillsHash) ||
+        (!candidate.knowledge.eligible && (candidate.knowledge.hash != base.knowledgeHash ||
+            candidate.knowledgeTargetVersion != base.knowledgeVersion)) ||
         candidate.sourceEvidenceManifestHash != closure.manifest.sourceManifestHash ||
         candidate.sourceClosureHash != closure.sourceClosureHash ||
         candidate.protectedClosureHash != closure.protectedClosureHash) {
@@ -1109,9 +1152,12 @@ public func revalidateTeacherContextCandidateSetV2(
         let parts = file.path.split("/")
         if (!parts.isEmpty()) { ids.add(parts[0]) }
     }
-    if (ids.isEmpty()) { throw IllegalArgumentException("candidate_revalidate_invalid") }
+    if (candidate.rules.eligible && ids.isEmpty()) {
+        throw IllegalArgumentException("candidate_revalidate_invalid")
+    }
     let sortedIds = ids.toArray(); sort(sortedIds)
-    if (!teacherV2RevalidationFixturesMatch(candidate.rules.files, sortedIds, request.fixtures)) {
+    if (candidate.rules.eligible &&
+        !teacherV2RevalidationFixturesMatch(candidate.rules.files, sortedIds, request.fixtures)) {
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
     var projectedAssets = base.rulesAssets
@@ -1133,14 +1179,18 @@ public func revalidateTeacherContextCandidateSetV2(
         projectedAssets = applyTeacherContextAssetOperation(projectedAssets, operation, fragment,
             priority: teacherV2Int(manifestObject, "priority"))
     }
-    let projectedVisible = teacherContextAssetProjection("rules", projectedAssets)
+    let projectedVisible = if (candidate.rules.eligible) {
+        teacherContextAssetProjection("rules", projectedAssets)
+    } else { base.rulesVisible }
     if (projectedVisible != candidate.rules.visibleContent ||
         "sha256:${teacherStableHash(projectedVisible)}" != candidate.rules.hash) {
         throw IllegalArgumentException("candidate_lane_hash_mismatch")
     }
-    let executions = executeTeacherAssetFixtureBundle(request.fixtures, request.fixtureExecutor,
-        buildTeacherAssetValidationTarget("rules", projectedVisible, base.compositeHash, identity))
-    if (!teacherV2CombineExecutionsPassed(executions)) {
+    let executions = if (candidate.rules.eligible) {
+        executeTeacherAssetFixtureBundle(request.fixtures, request.fixtureExecutor,
+            buildTeacherAssetValidationTarget("rules", projectedVisible, base.compositeHash, identity))
+    } else { Array<TeacherAssetFixtureExecution>() }
+    if (candidate.rules.eligible && !teacherV2CombineExecutionsPassed(executions)) {
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
     let files = ArrayList<TeacherArtifactFile>(); var finalAssets = base.rulesAssets
@@ -1156,21 +1206,92 @@ public func revalidateTeacherContextCandidateSetV2(
     }
     let visible = teacherContextAssetProjection("rules", finalAssets)
     if (visible != projectedVisible) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-    let rules = TeacherContextLaneV2(true, "sha256:${teacherStableHash(visible)}",
-        teacherContextLaneTreeHashV2(files.toArray()), finalAssets.size,
-        candidate.rules.lineage, visible, files.toArray())
-    let skills = TeacherContextLaneV2(false, base.skillsHash, teacherContextLaneTreeHashV2([]),
-        base.skillsCount, base.skillsLineage, base.skillsVisible, [])
-    let knowledge = TeacherContextLaneV2(false, base.knowledgeHash, teacherContextLaneTreeHashV2([]),
-        1, base.knowledgeLineage, base.knowledgeVisible, [])
+    let rules = if (candidate.rules.eligible) {
+        TeacherContextLaneV2(true, "sha256:${teacherStableHash(visible)}",
+            teacherContextLaneTreeHashV2(files.toArray()), finalAssets.size,
+            candidate.rules.lineage, visible, files.toArray())
+    } else { candidate.rules }
+
+    let skillIds = HashSet<String>()
+    for (file in candidate.skills.files) {
+        let parts = file.path.split("/")
+        if (!parts.isEmpty()) { skillIds.add(parts[0]) }
+    }
+    if (candidate.skills.eligible && skillIds.isEmpty()) {
+        throw IllegalArgumentException("candidate_revalidate_invalid")
+    }
+    let sortedSkillIds = skillIds.toArray(); sort(sortedSkillIds)
+    if (candidate.skills.eligible && !teacherV2RevalidationFixturesMatch(candidate.skills.files,
+        sortedSkillIds, request.fixtures, lane: "skills")) {
+        throw IllegalArgumentException("candidate_test_evidence_invalid")
+    }
+    var projectedSkillAssets = base.skillsAssets
+    for (id in sortedSkillIds) {
+        let operationObject = JsonValue.fromStr(
+            teacherV2File(candidate.skills.files, "${id}/operation.json").trimAscii()).asObject()
+        let manifestObject = JsonValue.fromStr(
+            teacherV2File(candidate.skills.files, "${id}/candidate-manifest.json").trimAscii()).asObject()
+        let operation = buildTeacherContextAssetOperation("skills", id,
+            teacherV2String(operationObject, "operation"),
+            teacherV2String(operationObject, "expectedOldHash"),
+            teacherV2String(operationObject, "newHash"), base.skillsAssets)
+        projectedSkillAssets = applyTeacherContextAssetOperation(projectedSkillAssets, operation,
+            teacherV2File(candidate.skills.files, "${id}/SKILL.md"))
+        if (teacherV2String(manifestObject, "id") != id) {
+            throw IllegalArgumentException("candidate_lane_hash_mismatch")
+        }
+    }
+    let projectedSkillVisible = if (candidate.skills.eligible) {
+        teacherContextAssetProjection("skills", projectedSkillAssets)
+    } else { base.skillsVisible }
+    if (projectedSkillVisible != candidate.skills.visibleContent ||
+        "sha256:${teacherStableHash(projectedSkillVisible)}" != candidate.skills.hash) {
+        throw IllegalArgumentException("candidate_lane_hash_mismatch")
+    }
+    let skillExecutions = if (candidate.skills.eligible) {
+        executeTeacherAssetFixtureBundle(request.fixtures, request.fixtureExecutor,
+            buildTeacherAssetValidationTarget("skills", projectedSkillVisible,
+                base.compositeHash, identity))
+    } else { Array<TeacherAssetFixtureExecution>() }
+    if (candidate.skills.eligible && !teacherV2CombineExecutionsPassed(skillExecutions)) {
+        throw IllegalArgumentException("candidate_test_evidence_invalid")
+    }
+    let skillFiles = ArrayList<TeacherArtifactFile>(); var finalSkillAssets = base.skillsAssets
+    for (id in sortedSkillIds) {
+        let rebuilt = teacherV2CombineSkillFromFiles(candidate.skills.files, id, skillExecutions)
+        let oldManifest = JsonValue.fromStr(teacherV2File(candidate.skills.files,
+            "${id}/candidate-manifest.json").trimAscii()).asObject()
+        if (rebuilt[0].contentHash != teacherV2String(oldManifest, "candidateContentHash")) {
+            throw IllegalArgumentException("candidate_test_evidence_invalid")
+        }
+        let operation = buildTeacherContextAssetOperation("skills", id, rebuilt[1].operation,
+            rebuilt[1].expectedOldHash, rebuilt[0].contentHash, base.skillsAssets)
+        for (file in teacherSkillCandidateArtifactFiles(rebuilt[0], operation,
+            executions: skillExecutions)) { skillFiles.add(file) }
+        finalSkillAssets = applyTeacherContextAssetOperation(finalSkillAssets, operation,
+            renderCandidateSkillExport(rebuilt[0]))
+    }
+    let skillVisible = if (candidate.skills.eligible) {
+        teacherContextAssetProjection("skills", finalSkillAssets)
+    } else { base.skillsVisible }
+    if (skillVisible != projectedSkillVisible) {
+        throw IllegalArgumentException("candidate_test_evidence_invalid")
+    }
+    let skills = if (candidate.skills.eligible) {
+        TeacherContextLaneV2(true, "sha256:${teacherStableHash(skillVisible)}",
+            teacherContextLaneTreeHashV2(skillFiles.toArray()), finalSkillAssets.size,
+            candidate.skills.lineage, skillVisible, skillFiles.toArray())
+    } else { candidate.skills }
+    let knowledge = candidate.knowledge
     let protected = ArrayList<String>()
     for (value in closure.protectedArtifacts) { protected.add(value) }
     for (value in base.protectedArtifacts) { protected.add(value) }
-    if (!auditTeacherAssetCombinationLeakage(visible, base.skillsVisible, "",
+    let knowledgeAudit = if (candidate.knowledge.eligible) { knowledge.visibleContent } else { "" }
+    if (!auditTeacherAssetCombinationLeakage(visible, skillVisible, knowledgeAudit,
         protected.toArray()).passed) { throw IllegalArgumentException("protected_asset_combination") }
     let revalidated = sealTeacherContextCandidateSetV2(request.candidateSetId, base.compositeHash,
         "student_validated", candidate.classificationManifestHash, closure, rules, skills,
-        knowledge, base.knowledgeVersion)
+        knowledge, candidate.knowledgeTargetVersion)
     _ = exportTeacherContextCandidateSetV2(revalidated, request.allowedRoot, request.outputRoot,
         baseContextRoot: request.baseContextRoot)
     revalidated

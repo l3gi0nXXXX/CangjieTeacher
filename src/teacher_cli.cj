@@ -589,6 +589,14 @@ private func teacherCliChangedLanes(value: TeacherFailureAssetClassification): S
     teacherJoin(out.toArray(), ",")
 }
 
+private func teacherCliCandidateChangedLanes(value: TeacherContextCandidateSetV2): String {
+    let out = ArrayList<String>()
+    if (value.rules.eligible) { out.add("rules") }
+    if (value.skills.eligible) { out.add("skills") }
+    if (value.knowledge.eligible) { out.add("knowledge") }
+    teacherJoin(out.toArray(), ",")
+}
+
 private func runTeacherRealFailureAssetsBuild(options: TeacherCliOptions): Int64 {
     if (options.fixtureRoot.isEmpty() || options.fixtureRootHash.isEmpty() ||
         options.failurePath.isEmpty() || options.expectedHash.isEmpty() ||
@@ -797,7 +805,8 @@ private func runTeacherFailureAssetsRevalidate(options: TeacherCliOptions): Int6
             options.allowedRoot, workspace, options.completionControl, identity,
             timeoutMillis: options.timeoutMillis), options.runId, options.outputRoot))
     println(renderTeacherFailureAssetsBuildOutput(candidate.candidateSetId,
-        candidate.candidateSetHash, options.json, candidate.validationLevel, "rules"))
+        candidate.candidateSetHash, options.json, candidate.validationLevel,
+        teacherCliCandidateChangedLanes(candidate)))
     0
 }
 

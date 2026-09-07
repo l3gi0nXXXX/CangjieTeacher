@@ -515,6 +515,22 @@ public class TeacherFailureAssetsE2ETest {
                 candidate.candidateSetHash, "${root}/base-context",
                 "${root}/review/real-failure-r6.json")), Int64(0))
 
+            // TPTC-E2E-01: revalidate both execution-bound lanes without regenerating semantics.
+            @Expect(cangjieTeacherCliMain(r6RevalidateArgs(root,
+                runId: "real-failure-all-lanes-revalidated-r6")), Int64(0))
+            let revalidated = parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/real-failure-all-lanes-revalidated-r6",
+                baseContextRoot: "${root}/base-context")
+            @Expect(revalidated.rules.visibleContent, candidate.rules.visibleContent)
+            @Expect(revalidated.rules.hash, candidate.rules.hash)
+            @Expect(revalidated.skills.visibleContent, candidate.skills.visibleContent)
+            @Expect(revalidated.skills.hash, candidate.skills.hash)
+            @Expect(revalidated.knowledge.visibleContent, candidate.knowledge.visibleContent)
+            @Expect(revalidated.knowledge.hash, candidate.knowledge.hash)
+            @Expect(revalidated.knowledge.treeHash, candidate.knowledge.treeHash)
+            @Expect(revalidated.rules.eligible && revalidated.skills.eligible &&
+                revalidated.knowledge.eligible, true)
+
             s5PrepareAll(negative); r6PrepareRealFixtures(negative); r6PrepareRuntimeContracts(negative)
             r6WriteFailureProposalsWithoutProtectedText(negative)
             r6PrepareOpaqueProtectedRoot(negative)
