@@ -138,10 +138,13 @@ public class TeacherFailureAssetTestExecutorTest {
     @TestCase public func r6T1IdentityAndTranscriptContract(): Unit {
         // Frozen against CKB ckbStudentCompletionCommandHash("GLM-5.2").
         @Expect(teacherStudentCompletionCommandHash("GLM-5.2"),
-            "sha256:cb760a1e7f0c419bf1030898677b6f7667466554d8b2482a60a4983d24c5cbc1")
+            "sha256:1eb8ffad90d63a561feb9ebee0824067169fbbec7b3d6b9247dd750cb4caf919")
         @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
             "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
             .contains("CLAUDE_CODE_DISABLE_THINKING=1"), true)
+        @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
+            "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
+            .contains("CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}'"), true)
         let identity = sealTeacherValidationIdentity("codex", "gpt-5.6-sol", "claude-code-2.1.0",
             "sha256:${teacherStableHash("runtime")}", "sha256:${teacherStableHash("control")}",
             "sha256:${teacherStableHash("prompt")}")
