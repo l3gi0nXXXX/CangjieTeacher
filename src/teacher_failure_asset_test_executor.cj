@@ -169,7 +169,7 @@ public func teacherStudentCompletionCommand(groupRoot: String, runtimeHome: Stri
         " CLAUDE_CODE_EFFORT_LEVEL=low CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096 MAX_THINKING_TOKENS=1024" +
         " CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}' sandbox-exec -f " +
         teacherStudentShellQuote(profile) + " " + teacherStudentShellQuote(runtime) +
-        " -p --bare --tools '' --disable-slash-commands --setting-sources '' --max-turns 1" +
+        " -p --bare --tools '' --disable-slash-commands --setting-sources '' --max-turns 2" +
         " --verbose --no-session-persistence --session-id \"$session_id\" --model " +
         teacherStudentShellQuote(model) + " --output-format stream-json --strict-mcp-config --mcp-config " +
         teacherStudentShellQuote("${runtimeHome}/mcp-config.json") + " --json-schema " +
