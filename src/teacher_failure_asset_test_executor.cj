@@ -166,7 +166,7 @@ public func teacherStudentCompletionCommand(groupRoot: String, runtimeHome: Stri
         " ANTHROPIC_MODEL=" + teacherStudentShellQuote(model) +
         " ANTHROPIC_MAX_RETRIES=0 CLAUDE_CODE_MAX_RETRIES=0 CLAUDE_CODE_DISABLE_THINKING=1" +
         " CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1 DISABLE_INTERLEAVED_THINKING=1" +
-        " CLAUDE_CODE_EFFORT_LEVEL=low MAX_THINKING_TOKENS=1024" +
+        " CLAUDE_CODE_EFFORT_LEVEL=low CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096 MAX_THINKING_TOKENS=1024" +
         " CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}' sandbox-exec -f " +
         teacherStudentShellQuote(profile) + " " + teacherStudentShellQuote(runtime) +
         " -p --bare --tools '' --disable-slash-commands --setting-sources '' --max-turns 1" +
