@@ -162,7 +162,7 @@ public class TeacherFailureAssetTestExecutorTest {
     @TestCase public func r6T1IdentityAndTranscriptContract(): Unit {
         // Frozen against CKB ckbStudentCompletionCommandHash("GLM-5.2").
         @Expect(teacherStudentCompletionCommandHash("GLM-5.2"),
-            "sha256:fcd20cf6572f73b8fa96ced17628eed851039e694a2cb0f4b9b9df7da27f7074")
+            "sha256:1b29944e5970c7f2baad2cbf7f664068fd03e2a8b5af3099218aea304244cd26")
         @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
             "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
             .contains("CLAUDE_CODE_DISABLE_THINKING=1"), true)
@@ -180,7 +180,7 @@ public class TeacherFailureAssetTestExecutorTest {
             .contains("MAX_THINKING_TOKENS=1024"), true)
         @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
             "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
-            .contains("CLAUDE_CODE_MAX_OUTPUT_TOKENS=8192"), true)
+            .contains("CLAUDE_CODE_MAX_OUTPUT_TOKENS=32768"), true)
         @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
             "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
             .contains("--max-turns 2"), true)
