@@ -165,6 +165,15 @@ public class TeacherFailureProviderClassifierTest {
             @Expect(result.ok, true)
             @Expect(failureProviderEnv(provider.observedEnv, "ANTHROPIC_AUTH_TOKEN"), "test-secret-中文🙂")
             @Expect(failureProviderEnv(provider.observedEnv, "ANTHROPIC_BASE_URL"), "http://127.0.0.1:18992")
+            @Expect(failureProviderEnv(provider.observedEnv, "ANTHROPIC_MODEL"), "GLM-5.2")
+            @Expect(failureProviderEnv(provider.observedEnv, "ANTHROPIC_MAX_RETRIES"), "0")
+            @Expect(failureProviderEnv(provider.observedEnv, "CLAUDE_CODE_MAX_RETRIES"), "0")
+            @Expect(failureProviderEnv(provider.observedEnv, "CLAUDE_CODE_DISABLE_THINKING"), "1")
+            @Expect(failureProviderEnv(provider.observedEnv, "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING"), "1")
+            @Expect(failureProviderEnv(provider.observedEnv, "DISABLE_INTERLEAVED_THINKING"), "1")
+            @Expect(failureProviderEnv(provider.observedEnv, "CLAUDE_CODE_EFFORT_LEVEL"), "low")
+            @Expect(failureProviderEnv(provider.observedEnv, "CLAUDE_CODE_EXTRA_BODY"),
+                "{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}")
             for (arg in provider.observedArgs) {
                 @Expect(arg.contains("test-secret-中文🙂"), false)
                 @Expect(arg.contains("127.0.0.1:18992"), false)

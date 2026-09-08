@@ -138,6 +138,14 @@ public func executeTeacherFailureClaudeClassifier(args: Array<String>,
 
 private func failureClaudeProviderEnvironment(): Array<(String, String)> {
     let environment = ArrayList<(String, String)>()
+    environment.add(("ANTHROPIC_MODEL", FAILURE_CLAUDE_MODEL))
+    environment.add(("ANTHROPIC_MAX_RETRIES", "0"))
+    environment.add(("CLAUDE_CODE_MAX_RETRIES", "0"))
+    environment.add(("CLAUDE_CODE_DISABLE_THINKING", "1"))
+    environment.add(("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING", "1"))
+    environment.add(("DISABLE_INTERLEAVED_THINKING", "1"))
+    environment.add(("CLAUDE_CODE_EFFORT_LEVEL", "low"))
+    environment.add(("CLAUDE_CODE_EXTRA_BODY", "{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}"))
     match (getVariable("GLM_API_KEY")) {
         case Some(value) => if (!value.isEmpty()) { environment.add(("ANTHROPIC_AUTH_TOKEN", value)) }
         case None => ()
