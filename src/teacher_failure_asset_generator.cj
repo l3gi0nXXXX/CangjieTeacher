@@ -4,16 +4,41 @@ import std.collection.*
 import std.fs.*
 import stdx.encoding.json.*
 
+public class TeacherFailureAssetReplaceBaseline {
+    public let lane: String
+    public let assetId: String
+    public let expectedOldHash: String
+    public let title: String
+    public let version: String
+    public let content: String
+    public let trigger: String
+    public let scope: String
+    public let applicability: String
+    public let priority: Int64
+    public let baselineHash: String
+    public init(lane: String, assetId: String, expectedOldHash: String, title: String, version: String,
+        content: String, trigger: String, scope: String, applicability: String,
+        priority: Int64, baselineHash: String) {
+        this.lane = lane; this.assetId = assetId; this.expectedOldHash = expectedOldHash
+        this.title = title; this.version = version; this.content = content; this.trigger = trigger; this.scope = scope
+        this.applicability = applicability; this.priority = priority; this.baselineHash = baselineHash
+    }
+}
+
 public class TeacherFailureAssetGenerationRequest {
     public let failureEvidenceHash: String
     public let classificationEvidenceHash: String
     public let lane: String
     public let gapDescription: String
+    public let operation: String
+    public let baseline: ?TeacherFailureAssetReplaceBaseline
     public init(failureEvidenceHash: String, classificationEvidenceHash: String, lane: String,
-        gapDescription: String) {
+        gapDescription: String, operation!: String = "add",
+        baseline!: ?TeacherFailureAssetReplaceBaseline = None<TeacherFailureAssetReplaceBaseline>) {
         this.failureEvidenceHash = failureEvidenceHash
         this.classificationEvidenceHash = classificationEvidenceHash
-        this.lane = lane; this.gapDescription = gapDescription
+        this.lane = lane; this.gapDescription = gapDescription; this.operation = operation
+        this.baseline = baseline
     }
 }
 
@@ -109,6 +134,112 @@ private func teacherGenerationSafe(value: String): Bool {
     true
 }
 
+private func teacherGenerationAssetTextSafe(value: String): Bool {
+    if (value.isEmpty() || value.toArray().size > 24576) { return false }
+    let lower = value.toAsciiLower()
+    for (marker in ["cj-humaneval-", "caseid", "hidden_test", "expectedoutput", "solution_cj",
+        "reference solution", "/users/", "/home/", "/private/", "authorization", "token=", "password="]) {
+        if (lower.contains(marker)) { return false }
+    }
+    true
+}
+
+private func teacherGenerationHash(value: String): Bool {
+    let runes = value.toRuneArray()
+    if (!value.startsWith("sha256:") || runes.size != 71) { return false }
+    for (rune in runes[7..]) {
+        if (!((rune >= r'0' && rune <= r'9') || (rune >= r'a' && rune <= r'f'))) { return false }
+    }
+    true
+}
+
+private func teacherGenerationBareHash(value: String): Bool {
+    let runes = value.toRuneArray()
+    if (runes.size != 64) { return false }
+    for (rune in runes) {
+        if (!((rune >= r'0' && rune <= r'9') || (rune >= r'a' && rune <= r'f'))) { return false }
+    }
+    true
+}
+
+private func teacherGenerationBaselineEvidence(value: TeacherFailureAssetReplaceBaseline): String {
+    "{\"schemaVersion\":\"teacher-failure-asset-replace-baseline-v1\"," +
+        "\"lane\":\"${value.lane}\",\"assetId\":\"${teacherGenerationEscape(value.assetId)}\"," +
+        "\"expectedOldHash\":\"${value.expectedOldHash}\",\"title\":\"${teacherGenerationEscape(value.title)}\"," +
+        "\"version\":\"${teacherGenerationEscape(value.version)}\"," +
+        "\"content\":\"${teacherGenerationEscape(value.content)}\",\"trigger\":\"${teacherGenerationEscape(value.trigger)}\"," +
+        "\"scope\":\"${teacherGenerationEscape(value.scope)}\",\"applicability\":\"${teacherGenerationEscape(value.applicability)}\"," +
+        "\"priority\":${value.priority}}"
+}
+
+public func renderTeacherFailureAssetReplaceBaseline(value: TeacherFailureAssetReplaceBaseline): String {
+    let evidence = teacherGenerationBaselineEvidence(value)
+    let laneFieldsValid = if (value.lane == "rules") {
+        value.version.isEmpty() && teacherGenerationSafe(value.trigger) && teacherGenerationSafe(value.scope) &&
+            value.applicability.isEmpty() && value.priority >= 0 && value.priority <= 1000
+    } else {
+        value.version == "1.0.0" && value.trigger.isEmpty() && value.scope.isEmpty() && teacherGenerationSafe(value.applicability) &&
+            value.priority == -1
+    }
+    if (!["rules", "skill"].contains(value.lane) || !teacherArtifactSafeComponent(value.assetId) ||
+        !teacherGenerationHash(value.expectedOldHash) || !teacherGenerationSafe(value.title) ||
+        !teacherGenerationAssetTextSafe(value.content) || !laneFieldsValid ||
+        value.baselineHash != "sha256:${teacherStableHash(evidence)}") {
+        throw IllegalArgumentException("candidate_replace_baseline_invalid")
+    }
+    let runes = evidence.toRuneArray()
+    String(runes[..runes.size - 1]) + ",\"baselineHash\":\"${value.baselineHash}\"}"
+}
+
+private func teacherGenerationBaselineFromObject(object: JsonObject): TeacherFailureAssetReplaceBaseline {
+    if (object.getFields().size != 12 || teacherGenerationString(object, "schemaVersion") !=
+        "teacher-failure-asset-replace-baseline-v1") {
+        throw IllegalArgumentException("candidate_replace_baseline_invalid")
+    }
+    let priority = match (object.get("priority")) {
+        case Some(value) => value.asInt().getValue()
+        case None => Int64(-2)
+    }
+    TeacherFailureAssetReplaceBaseline(teacherGenerationString(object, "lane"),
+        teacherGenerationString(object, "assetId"), teacherGenerationString(object, "expectedOldHash"),
+        teacherGenerationString(object, "title"), teacherGenerationString(object, "version"),
+        teacherGenerationString(object, "content"),
+        teacherGenerationString(object, "trigger"), teacherGenerationString(object, "scope"),
+        teacherGenerationString(object, "applicability"), priority,
+        teacherGenerationString(object, "baselineHash"))
+}
+
+public func buildTeacherFailureAssetReplaceBaseline(lane: String, assetId: String,
+    expectedOldHash: String, assets: Array<TeacherContextBaseAssetIdentity>): TeacherFailureAssetReplaceBaseline {
+    var found: ?TeacherContextBaseAssetIdentity = None<TeacherContextBaseAssetIdentity>
+    for (asset in assets) {
+        if (asset.assetId == assetId) {
+            match (found) {
+                case Some(_) => throw IllegalArgumentException("candidate_base_composite_mismatch")
+                case None => found = Some<TeacherContextBaseAssetIdentity>(asset)
+            }
+        }
+    }
+    let asset = match (found) {
+        case Some(value) => value
+        case None => throw IllegalArgumentException("candidate_replace_hash_mismatch")
+    }
+    if (asset.hash != expectedOldHash) { throw IllegalArgumentException("candidate_replace_hash_mismatch") }
+    let provisional = if (lane == "rules") {
+        TeacherFailureAssetReplaceBaseline(lane, assetId, expectedOldHash, asset.title, "",
+            asset.baselineContent, asset.trigger, asset.scope, "", asset.priority, "")
+    } else if (lane == "skill") {
+        TeacherFailureAssetReplaceBaseline(lane, assetId, expectedOldHash, asset.title, asset.version,
+            asset.baselineContent, "", "", asset.applicability, -1, "")
+    } else { throw IllegalArgumentException("candidate_replace_baseline_invalid") }
+    let hash = "sha256:${teacherStableHash(teacherGenerationBaselineEvidence(provisional))}"
+    let sealed = TeacherFailureAssetReplaceBaseline(provisional.lane, provisional.assetId,
+        provisional.expectedOldHash, provisional.title, provisional.version, provisional.content, provisional.trigger,
+        provisional.scope, provisional.applicability, provisional.priority, hash)
+    _ = renderTeacherFailureAssetReplaceBaseline(sealed)
+    sealed
+}
+
 public func renderTeacherFailureAssetGenerationRequest(value: TeacherFailureAssetGenerationRequest): String {
     if (!["knowledge", "skill", "rules"].contains(value.lane) ||
         value.failureEvidenceHash.toRuneArray().size != 64 ||
@@ -116,10 +247,65 @@ public func renderTeacherFailureAssetGenerationRequest(value: TeacherFailureAsse
         !teacherGenerationSafe(value.gapDescription)) {
         throw IllegalArgumentException("candidate_generation_invalid")
     }
-    "{\"schemaVersion\":\"teacher-failure-asset-generation-request-v1\"," +
+    if (value.operation == "add") {
+        match (value.baseline) {
+            case Some(_) => throw IllegalArgumentException("candidate_generation_invalid")
+            case None => ()
+        }
+        return "{\"schemaVersion\":\"teacher-failure-asset-generation-request-v1\"," +
         "\"failureEvidenceHash\":\"${value.failureEvidenceHash}\"," +
         "\"classificationEvidenceHash\":\"${value.classificationEvidenceHash}\"," +
         "\"lane\":\"${value.lane}\",\"gapDescription\":\"${teacherGenerationEscape(value.gapDescription)}\"}"
+    }
+    if (value.operation != "replace") { throw IllegalArgumentException("candidate_generation_invalid") }
+    if (!teacherGenerationBareHash(value.failureEvidenceHash) ||
+        !teacherGenerationBareHash(value.classificationEvidenceHash)) {
+        throw IllegalArgumentException("candidate_generation_invalid")
+    }
+    let baseline = match (value.baseline) {
+        case Some(item) => item
+        case None => throw IllegalArgumentException("candidate_replace_baseline_invalid")
+    }
+    if (baseline.lane != value.lane || value.lane == "knowledge") {
+        throw IllegalArgumentException("candidate_replace_baseline_invalid")
+    }
+    let rendered = "{\"schemaVersion\":\"teacher-failure-asset-generation-request-v2\"," +
+        "\"failureEvidenceHash\":\"${value.failureEvidenceHash}\"," +
+        "\"classificationEvidenceHash\":\"${value.classificationEvidenceHash}\"," +
+        "\"lane\":\"${value.lane}\",\"gapDescription\":\"${teacherGenerationEscape(value.gapDescription)}\"," +
+        "\"operation\":\"replace\",\"baseline\":${renderTeacherFailureAssetReplaceBaseline(baseline)}}"
+    if (rendered.toArray().size > 32768) {
+        throw IllegalArgumentException("candidate_generation_invalid")
+    }
+    rendered
+}
+
+public func parseTeacherFailureAssetGenerationRequest(raw: String): TeacherFailureAssetGenerationRequest {
+    try {
+        let object = JsonValue.fromStr(raw).asObject()
+        let schema = teacherGenerationString(object, "schemaVersion")
+        let value = if (schema == "teacher-failure-asset-generation-request-v1" &&
+            object.getFields().size == 5) {
+            TeacherFailureAssetGenerationRequest(teacherGenerationString(object, "failureEvidenceHash"),
+                teacherGenerationString(object, "classificationEvidenceHash"),
+                teacherGenerationString(object, "lane"), teacherGenerationString(object, "gapDescription"))
+        } else if (schema == "teacher-failure-asset-generation-request-v2" &&
+            object.getFields().size == 7 && teacherGenerationString(object, "operation") == "replace") {
+            let baseline = match (object.get("baseline")) {
+                case Some(item) => teacherGenerationBaselineFromObject(item.asObject())
+                case None => throw IllegalArgumentException("candidate_replace_baseline_invalid")
+            }
+            TeacherFailureAssetGenerationRequest(teacherGenerationString(object, "failureEvidenceHash"),
+                teacherGenerationString(object, "classificationEvidenceHash"),
+                teacherGenerationString(object, "lane"), teacherGenerationString(object, "gapDescription"),
+                operation: "replace", baseline: Some<TeacherFailureAssetReplaceBaseline>(baseline))
+        } else { throw IllegalArgumentException("candidate_generation_invalid") }
+        if (raw != renderTeacherFailureAssetGenerationRequest(value)) {
+            throw IllegalArgumentException("candidate_generation_invalid")
+        }
+        value
+    } catch (e: IllegalArgumentException) { throw e }
+    catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
 }
 
 private func teacherGenerationEvidence(value: TeacherFailureAssetGenerationResponse): String {
@@ -153,7 +339,7 @@ public func parseTeacherFailureAssetGenerationResponse(raw: String): TeacherFail
             teacherGenerationString(object, "trigger"), teacherGenerationString(object, "scope"),
             priority, teacherGenerationString(object, "proposalHash"))
         if (!["knowledge", "skill", "rules"].contains(value.lane) || !teacherGenerationSafe(value.title) ||
-            !teacherGenerationSafe(value.content) || !teacherGenerationSafe(value.trigger) ||
+            !teacherGenerationAssetTextSafe(value.content) || !teacherGenerationSafe(value.trigger) ||
             !teacherGenerationSafe(value.scope) || value.priority < 0 || value.priority > 1000 ||
             raw != renderTeacherFailureAssetGenerationResponse(value)) {
             throw IllegalArgumentException("candidate_generation_invalid")
@@ -165,8 +351,30 @@ public func parseTeacherFailureAssetGenerationResponse(raw: String): TeacherFail
     } catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
 }
 
+public func validateTeacherFailureAssetReplacement(request: TeacherFailureAssetGenerationRequest,
+    proposal: TeacherFailureAssetGenerationResponse): Unit {
+    if (request.operation == "add") { return }
+    let baseline = match (request.baseline) {
+        case Some(value) => value
+        case None => throw IllegalArgumentException("candidate_replace_baseline_invalid")
+    }
+    if (proposal.title != baseline.title ||
+        !proposal.content.startsWith(baseline.content + "\n\n") ||
+        proposal.content.toArray().size <= baseline.content.toArray().size + 2) {
+        throw IllegalArgumentException("candidate_replace_preservation_invalid")
+    }
+    if ((request.lane == "rules" && (proposal.trigger != baseline.trigger ||
+        proposal.scope != baseline.scope || proposal.priority != baseline.priority)) ||
+        (request.lane == "skill" && proposal.scope != baseline.applicability)) {
+        throw IllegalArgumentException("candidate_replace_preservation_invalid")
+    }
+}
+
 public func generateTeacherFailureAssetProposals(classification: TeacherFailureAssetClassification,
-    gapDescription: String, generator: TeacherFailureAssetGenerator): Array<TeacherFailureAssetGenerationResponse> {
+    gapDescription: String, generator: TeacherFailureAssetGenerator,
+    base!: ?TeacherContextBaseStateV2 = None<TeacherContextBaseStateV2>, ruleId!: String = "",
+    ruleOperation!: String = "add", ruleExpectedOldHash!: String = "", skillId!: String = "",
+    skillOperation!: String = "add", skillExpectedOldHash!: String = ""): Array<TeacherFailureAssetGenerationResponse> {
     if (classification.schemaVersion != "ckb-completion-failure-classification-v2") {
         throw IllegalArgumentException("candidate_generation_invalid")
     }
@@ -177,13 +385,30 @@ public func generateTeacherFailureAssetProposals(classification: TeacherFailureA
     let results = ArrayList<TeacherFailureAssetGenerationResponse>()
     let contents = HashSet<String>()
     for (lane in lanes) {
+        let operation = if (lane == "rules") { ruleOperation }
+            else if (lane == "skill") { skillOperation } else { "add" }
+        let baseline: ?TeacherFailureAssetReplaceBaseline = if (operation == "replace") {
+            let baseValue = match (base) {
+                case Some(value) => value
+                case None => throw IllegalArgumentException("candidate_replace_baseline_invalid")
+            }
+            if (lane == "rules") {
+                Some<TeacherFailureAssetReplaceBaseline>(buildTeacherFailureAssetReplaceBaseline(
+                    lane, ruleId, ruleExpectedOldHash, baseValue.rulesAssets))
+            } else if (lane == "skill") {
+                Some<TeacherFailureAssetReplaceBaseline>(buildTeacherFailureAssetReplaceBaseline(
+                    lane, skillId, skillExpectedOldHash, baseValue.skillsAssets))
+            } else { throw IllegalArgumentException("candidate_replace_baseline_invalid") }
+        } else { None<TeacherFailureAssetReplaceBaseline> }
         let request = TeacherFailureAssetGenerationRequest(classification.failureEvidenceHash,
-            classification.classificationEvidenceHash, lane, gapDescription)
+            classification.classificationEvidenceHash, lane, gapDescription,
+            operation: operation, baseline: baseline)
         _ = renderTeacherFailureAssetGenerationRequest(request)
         let proposal = parseTeacherFailureAssetGenerationResponse(generator.generate(request))
         if (proposal.lane != lane || contents.contains(proposal.content)) {
             throw IllegalArgumentException("candidate_generation_invalid")
         }
+        validateTeacherFailureAssetReplacement(request, proposal)
         contents.add(proposal.content); results.add(proposal)
     }
     results.toArray()

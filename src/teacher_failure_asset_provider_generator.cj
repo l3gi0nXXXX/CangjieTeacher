@@ -44,12 +44,12 @@ public func executeTeacherFailureAssetProviderGenerator(args: Array<String>,
             ["exec", "-m", FAILURE_GENERATOR_MODEL, "--sandbox", "read-only",
              "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
              "-C", parent, "--output-schema", schemaPath, "--output-last-message", modelOutput,
-             failureGeneratorPrompt(requestRaw, request.lane)], parent, timeoutMillis: timeoutMillis)
+             failureGeneratorPrompt(requestRaw, request)], parent, timeoutMillis: timeoutMillis)
         let process = executor.execute(command)
         if (process.timedOut) { result.diagnostic = "provider_timeout"; return result }
         if (process.exitCode != 0) { result.diagnostic = "provider_process_failed"; return result }
         let modelRaw = failureGeneratorReadUtf8(modelOutput, "provider_output_missing").trimAscii()
-        let response = failureGeneratorSealResponse(modelRaw, request.lane)
+        let response = failureGeneratorSealResponse(modelRaw, request)
         _ = teacherAtomicWrite(paths[1], response + "\n")
         result.ok = true; result.diagnostic = "ok"; result
     } catch (e: IllegalArgumentException) {
@@ -97,26 +97,22 @@ private func failureGeneratorReadUtf8(path: String, missing: String): String {
 private func failureGeneratorParseRequest(raw: String): TeacherFailureAssetGenerationRequest {
     if (failureGeneratorForbidden(raw)) { throw IllegalArgumentException("forbidden_data") }
     try {
-        let object = JsonValue.fromStr(raw).asObject()
-        if (object.getFields().size != 5 || failureGeneratorString(object, "schemaVersion") !=
-            "teacher-failure-asset-generation-request-v1") {
-            throw IllegalArgumentException("request_contract_invalid")
-        }
-        let request = TeacherFailureAssetGenerationRequest(
-            failureGeneratorString(object, "failureEvidenceHash"),
-            failureGeneratorString(object, "classificationEvidenceHash"),
-            failureGeneratorString(object, "lane"), failureGeneratorString(object, "gapDescription"))
+        let request = parseTeacherFailureAssetGenerationRequest(raw.trimAscii())
         if (!failureGeneratorBareHash(request.failureEvidenceHash) ||
             !failureGeneratorBareHash(request.classificationEvidenceHash) ||
             raw.trimAscii() != renderTeacherFailureAssetGenerationRequest(request)) {
             throw IllegalArgumentException("request_contract_invalid")
         }
         request
-    } catch (e: IllegalArgumentException) { throw e }
+    } catch (e: IllegalArgumentException) {
+        if (e.message == "forbidden_data" || e.message == "malformed_json") { throw e }
+        throw IllegalArgumentException("request_contract_invalid")
+    }
     catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
 }
 
-private func failureGeneratorSealResponse(raw: String, expectedLane: String): String {
+private func failureGeneratorSealResponse(raw: String,
+    request: TeacherFailureAssetGenerationRequest): String {
     if (failureGeneratorForbidden(raw)) { throw IllegalArgumentException("forbidden_data") }
     try {
         let object = JsonValue.fromStr(raw).asObject()
@@ -125,7 +121,7 @@ private func failureGeneratorSealResponse(raw: String, expectedLane: String): St
             throw IllegalArgumentException("response_contract_invalid")
         }
         let lane = failureGeneratorString(object, "lane")
-        if (lane != expectedLane) { throw IllegalArgumentException("lane_mismatch") }
+        if (lane != request.lane) { throw IllegalArgumentException("lane_mismatch") }
         let title = failureGeneratorString(object, "title")
         let content = failureGeneratorString(object, "content")
         let trigger = failureGeneratorString(object, "trigger")
@@ -139,17 +135,28 @@ private func failureGeneratorSealResponse(raw: String, expectedLane: String): St
             priority, "sha256:${teacherStableHash(evidence)}")
         let canonical = renderTeacherFailureAssetGenerationResponse(sealed)
         _ = parseTeacherFailureAssetGenerationResponse(canonical)
+        validateTeacherFailureAssetReplacement(request, sealed)
         canonical
     } catch (e: IllegalArgumentException) { throw e }
     catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
 }
 
-private func failureGeneratorPrompt(request: String, lane: String): String {
-    "Generate one reusable ${lane} guidance proposal from the sanitized failure-gap request below. " +
-    "Return exactly one canonical JSON object matching the output schema. Keep lane exactly ${lane}. " +
+private func failureGeneratorPrompt(raw: String, request: TeacherFailureAssetGenerationRequest): String {
+    let common = "Generate one reusable ${request.lane} guidance proposal from the sanitized failure-gap request below. " +
+    "Return exactly one canonical JSON object matching the output schema. Keep lane exactly ${request.lane}. " +
     "Do not add proposalHash; the trusted adapter computes and seals it after validating the seven business fields. " +
     "Do not include case identifiers, task answers, solution code, hidden tests, filesystem paths, credentials, " +
-    "tokens, authorization data, or private payloads. Generalize only from the supplied gap description. Request:\n${request}"
+    "tokens, authorization data, or private payloads. Generalize only from the supplied gap description. "
+    if (request.operation == "add") { return common + "Request:\n${raw}" }
+    let laneContract = if (request.lane == "rules") {
+        "Keep title, trigger, scope, and priority exactly equal to the trusted baseline. "
+    } else {
+        "Keep title exactly equal to the trusted baseline and set scope exactly to baseline applicability. "
+    }
+    common + "This is a replace operation. ${laneContract}" +
+        "Keep the complete baseline content byte-for-byte as the response content prefix, then append two newlines " +
+        "and only the reusable guidance required by gapDescription. Never delete, rewrite, reorder, or summarize " +
+        "baseline clauses. The trusted adapter rejects any drift. Request:\n${raw}"
 }
 
 private func failureGeneratorOutputSchema(): String {
@@ -188,5 +195,6 @@ private func failureGeneratorDiagnostic(value: String): String {
     if (["invalid_arguments", "adapter_contract_invalid", "request_missing", "payload_too_large",
         "invalid_response_encoding", "forbidden_data", "request_contract_invalid", "malformed_json",
         "provider_timeout", "provider_process_failed", "provider_output_missing", "response_contract_invalid",
-        "lane_mismatch", "candidate_generation_invalid"].contains(value)) { value } else { "adapter_failed" }
+        "lane_mismatch", "candidate_generation_invalid", "candidate_replace_baseline_invalid",
+        "candidate_replace_preservation_invalid"].contains(value)) { value } else { "adapter_failed" }
 }

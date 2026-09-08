@@ -218,7 +218,10 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         validateTeacherPipelineFixtureCoverage("skills", request.skillFixtures)
     }
     let proposals = generateTeacherFailureAssetProposals(classification, request.gapDescription,
-        request.generator)
+        request.generator, base: Some<TeacherContextBaseStateV2>(request.base),
+        ruleId: request.ruleId, ruleOperation: request.ruleOperation,
+        ruleExpectedOldHash: request.ruleExpectedOldHash, skillId: request.skillId,
+        skillOperation: request.skillOperation, skillExpectedOldHash: request.skillExpectedOldHash)
     if (classifyTeacherAssetOutputKind(classification) == "none") {
         return TeacherFailureAssetsBuildResult(classification, proposals)
     }

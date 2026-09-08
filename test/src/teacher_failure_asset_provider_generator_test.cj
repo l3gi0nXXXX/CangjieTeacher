@@ -26,7 +26,11 @@ private class FailureGeneratorFakeExecutor <: TeacherCommandExecutor {
         }
         let requestedLane = failureGeneratorTestRequestLane(spec.args[spec.args.size - 1])
         let lane = if (mode == "wrong_lane") { if (requestedLane == "rules") { "skill" } else { "rules" } } else { requestedLane }
-        let valid = failureGeneratorTestResponse(lane)
+        let request = parseTeacherFailureAssetGenerationRequest(
+            teacherReadUtf8File(Path(spec.cwd).join("request.json").toString()).trimAscii())
+        let valid = if (mode.startsWith("replace_")) {
+            failureGeneratorReplaceTestResponse(request, mode)
+        } else { failureGeneratorTestResponse(lane) }
         let body = match (mode) {
             case "malformed" => "{"
             case "forbidden" => valid.replace("General 中文🙂", "hidden_test answer")
@@ -43,6 +47,45 @@ private class FailureGeneratorFakeExecutor <: TeacherCommandExecutor {
 
 @Test
 public class TeacherFailureAssetProviderGeneratorTest {
+    // TRB-POS/TRB-NEG/TRB-HIST: replace prompt carries a typed baseline and the adapter
+    // rejects provider title/content drift; the existing add prompt remains unchanged.
+    @TestCase public func trbProviderReplacePromptAndPreservationGate(): Unit {
+        for ((mode, ok, diagnostic) in [("replace_ok", true, "ok"),
+            ("replace_title", false, "candidate_replace_preservation_invalid"),
+            ("replace_delete", false, "candidate_replace_preservation_invalid")]) {
+            let fixture = failureGeneratorReplaceFixture(mode)
+            try {
+                let fake = FailureGeneratorFakeExecutor(mode: mode)
+                let result = executeTeacherFailureAssetProviderGenerator(fixture.args,
+                    executor: fake, codexExecutable: "/fake/codex", timeoutMillis: 1000)
+                @Expect(result.ok, ok); @Expect(result.diagnostic, diagnostic)
+                let prompt = fake.specs[0].args[fake.specs[0].args.size - 1]
+                @Expect(prompt.contains("complete baseline content byte-for-byte"), true)
+                @Expect(prompt.contains("teacher-failure-asset-replace-baseline-v1"), true)
+                @Expect(exists(Path(fixture.output)), ok)
+            } finally { failureGeneratorRemove(fixture.root) }
+        }
+        let add = failureGeneratorFixture("add-prompt-history", "rules")
+        try {
+            let fake = FailureGeneratorFakeExecutor()
+            @Expect(executeTeacherFailureAssetProviderGenerator(add.args, executor: fake,
+                codexExecutable: "/fake/codex", timeoutMillis: 1000).ok, true)
+            let prompt = fake.specs[0].args[fake.specs[0].args.size - 1]
+            @Expect(prompt.contains("This is a replace operation"), false)
+            @Expect(prompt.endsWith("Request:\n${teacherReadUtf8File(add.request)}"), true)
+        } finally { failureGeneratorRemove(add.root) }
+        let invalidUtf8 = failureGeneratorFixture("replace-request-invalid-utf8", "rules")
+        try {
+            File.writeTo(Path(invalidUtf8.request), [UInt8(0xff), UInt8(0xfe)])
+            let result = executeTeacherFailureAssetProviderGenerator(invalidUtf8.args,
+                executor: FailureGeneratorFakeExecutor(), codexExecutable: "/fake/codex",
+                timeoutMillis: 1000)
+            @Expect(result.ok, false)
+            @Expect(result.diagnostic, "invalid_response_encoding")
+            @Expect(exists(Path(invalidUtf8.output)), false)
+        } finally { failureGeneratorRemove(invalidUtf8.root) }
+    }
+
     @TestCase public func providerGeneratorCanonicalizesValidStructuredJsonWhitespace(): Unit {
         let fixture = failureGeneratorFixture("noncanonical-whitespace", "skill")
         try {
@@ -157,6 +200,21 @@ private func failureGeneratorFixture(name: String, lane: String,
     FailureGeneratorFixture(root, request, output, ["--request", request, "--output", output])
 }
 
+private func failureGeneratorReplaceFixture(name: String): FailureGeneratorFixture {
+    let fixture = failureGeneratorFixture(name, "rules")
+    let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'c'))}"
+    let baseline = buildTeacherFailureAssetReplaceBaseline("rules", "existing-rule", oldHash,
+        [TeacherContextBaseAssetIdentity("existing-rule", oldHash, priority: 77,
+            title: "固定标题🙂", baselineContent: "完整历史条款 中文",
+            trigger: "固定触发", scope: "固定范围")])
+    let request = TeacherFailureAssetGenerationRequest(String(Array<Rune>(64, repeat: r'a')),
+        String(Array<Rune>(64, repeat: r'b')), "rules", "追加可复用约束",
+        operation: "replace", baseline: Some<TeacherFailureAssetReplaceBaseline>(baseline))
+    File.writeTo(Path(fixture.request),
+        (renderTeacherFailureAssetGenerationRequest(request) + "\n").toArray())
+    fixture
+}
+
 private func failureGeneratorTestRequestLane(prompt: String): String {
     for (lane in ["knowledge", "skill", "rules"]) {
         if (prompt.contains("Keep lane exactly ${lane}.")) { return lane }
@@ -170,6 +228,28 @@ private func failureGeneratorTestResponse(lane: String): String {
     let trigger = "When the reusable gap is observed"
     let scope = "Cangjie engineering"
     "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\",\"lane\":\"${lane}\",\"title\":\"${title}\",\"content\":\"${content}\",\"trigger\":\"${trigger}\",\"scope\":\"${scope}\",\"priority\":100}"
+}
+
+private func failureGeneratorReplaceTestResponse(request: TeacherFailureAssetGenerationRequest,
+    mode: String): String {
+    let baseline = match (request.baseline) {
+        case Some(value) => value
+        case None => throw IllegalArgumentException("test_fixture_invalid")
+    }
+    let title = if (mode == "replace_title") { "漂移标题" } else { baseline.title }
+    let content = if (mode == "replace_delete") { "删除历史后的新内容" }
+        else { baseline.content + "\n\n追加的新约束。" }
+    "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\"," +
+        "\"lane\":\"${request.lane}\",\"title\":\"${failureGeneratorTestEscape(title)}\"," +
+        "\"content\":\"${failureGeneratorTestEscape(content)}\"," +
+        "\"trigger\":\"${failureGeneratorTestEscape(baseline.trigger)}\"," +
+        "\"scope\":\"${failureGeneratorTestEscape(baseline.scope)}\"," +
+        "\"priority\":${baseline.priority}}"
+}
+
+private func failureGeneratorTestEscape(value: String): String {
+    value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+        .replace("\r", "\\r").replace("\t", "\\t")
 }
 
 private func failureGeneratorRemove(root: String): Unit {

@@ -122,12 +122,43 @@ private class S2SizedRuleGenerator <: TeacherFailureAssetGenerator {
     private let bodyBytes: Int64
     public init(bodyBytes: Int64) { this.bodyBytes = bodyBytes }
     public func generate(request: TeacherFailureAssetGenerationRequest): String {
-        let body = String(Array<Rune>(bodyBytes, repeat: r'x'))
+        let baseline: ?TeacherFailureAssetReplaceBaseline = request.baseline
+        let body = match (baseline) {
+            case Some(value) => value.content + "\n\n" + String(Array<Rune>(bodyBytes, repeat: r'x'))
+            case None => String(Array<Rune>(bodyBytes, repeat: r'x'))
+        }
+        let title = match (baseline) { case Some(value) => value.title; case None => "Budget delta" }
+        let trigger = match (baseline) { case Some(value) => value.trigger; case None => "budget" }
+        let scope = match (baseline) { case Some(value) => value.scope; case None => "global" }
+        let priority = match (baseline) { case Some(value) => value.priority; case None => Int64(100) }
         let evidence = "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\"," +
-            "\"lane\":\"${request.lane}\",\"title\":\"Budget delta\",\"content\":\"${body}\"," +
-            "\"trigger\":\"budget\",\"scope\":\"global\",\"priority\":100}"
+            "\"lane\":\"${request.lane}\",\"title\":\"${s2TestJsonEscape(title)}\"," +
+            "\"content\":\"${s2TestJsonEscape(body)}\",\"trigger\":\"${s2TestJsonEscape(trigger)}\"," +
+            "\"scope\":\"${s2TestJsonEscape(scope)}\",\"priority\":${priority}}"
         renderTeacherFailureAssetGenerationResponse(TeacherFailureAssetGenerationResponse(
-            request.lane, "Budget delta", body, "budget", "global", 100,
+            request.lane, title, body, trigger, scope, priority,
+            "sha256:${teacherStableHash(evidence)}"))
+    }
+}
+
+private class S2ReplaceBaselineGenerator <: TeacherFailureAssetGenerator {
+    public let requests = ArrayList<TeacherFailureAssetGenerationRequest>()
+    public func generate(request: TeacherFailureAssetGenerationRequest): String {
+        requests.add(request)
+        let baseline = match (request.baseline) {
+            case Some(value) => value
+            case None => throw IllegalArgumentException("test_fixture_invalid")
+        }
+        let trigger = if (request.lane == "rules") { baseline.trigger } else { "proposal trigger" }
+        let scope = if (request.lane == "rules") { baseline.scope } else { baseline.applicability }
+        let priority = if (request.lane == "rules") { baseline.priority } else { Int64(10) }
+        let content = baseline.content + "\n\n追加新约束🙂"
+        let evidence = "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\"," +
+            "\"lane\":\"${request.lane}\",\"title\":\"${s2TestJsonEscape(baseline.title)}\"," +
+            "\"content\":\"${s2TestJsonEscape(content)}\",\"trigger\":\"${s2TestJsonEscape(trigger)}\"," +
+            "\"scope\":\"${s2TestJsonEscape(scope)}\",\"priority\":${priority}}"
+        renderTeacherFailureAssetGenerationResponse(TeacherFailureAssetGenerationResponse(
+            request.lane, baseline.title, content, trigger, scope, priority,
             "sha256:${teacherStableHash(evidence)}"))
     }
 }
@@ -380,6 +411,50 @@ private func s2ResealGoldenCandidateOuter(root: String, skillCandidateHash: Stri
 
 @Test
 public class TeacherFailureAssetOrchestratorTest {
+    // TRB-POS: the proposal stage resolves both replace lanes from the typed base state,
+    // retains all persisted metadata, and only appends to the old body/procedure.
+    @TestCase public func trbReplaceProposalPipelineUsesTypedRuleAndSkillBaselines(): Unit {
+        let root = "/tmp/teacher-trb-pipeline-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path(root), recursive: true)
+            teacherCopyTree("fixtures/failure_assets_e2e/base-context", "${root}/base-context")
+            let base = s2Base(root)
+            let rule = base.rulesAssets[0]
+            let ruleGenerator = S2ReplaceBaselineGenerator()
+            let ruleClassification = s2InternalClassification(
+                "rules_gap", false, false, true, "missing_global_invariant")
+            let ruleProposals = generateTeacherFailureAssetProposals(
+                reconcileTeacherFailureAssetClassifications(ruleClassification, ruleClassification), "safe rule gap",
+                ruleGenerator, base: Some<TeacherContextBaseStateV2>(base),
+                ruleId: rule.assetId, ruleOperation: "replace", ruleExpectedOldHash: rule.hash)
+            @Expect(ruleProposals.size, 1)
+            @Expect(ruleProposals[0].title, rule.title)
+            @Expect(ruleProposals[0].content.startsWith(rule.baselineContent + "\n\n"), true)
+            @Expect(ruleProposals[0].trigger, rule.trigger)
+            @Expect(ruleProposals[0].scope, rule.scope)
+            @Expect(ruleProposals[0].priority, rule.priority)
+            @Expect(ruleGenerator.requests[0].operation, "replace")
+
+            let skill = base.skillsAssets[0]
+            let skillGenerator = S2ReplaceBaselineGenerator()
+            let skillClassification = s2InternalClassification(
+                "procedure_gap", false, true, false, "missing_reusable_procedure")
+            let skillProposals = generateTeacherFailureAssetProposals(
+                reconcileTeacherFailureAssetClassifications(skillClassification, skillClassification), "safe skill gap",
+                skillGenerator, base: Some<TeacherContextBaseStateV2>(base),
+                skillId: skill.assetId, skillOperation: "replace", skillExpectedOldHash: skill.hash)
+            @Expect(skillProposals.size, 1)
+            @Expect(skillProposals[0].title, skill.title)
+            @Expect(skillProposals[0].content.startsWith(skill.baselineContent + "\n\n"), true)
+            @Expect(skillProposals[0].scope, skill.applicability)
+            let skillBaseline = match (skillGenerator.requests[0].baseline) {
+                case Some(value) => value
+                case None => throw IllegalArgumentException("test_fixture_invalid")
+            }
+            @Expect(skillBaseline.version, "1.0.0")
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
     // S2-UT-01: typed failure input is canonical and deterministic; it has no caller hash/pass fields.
     @TestCase public func failureKnowledgeBridgeParsesAndRendersDeterministically(): Unit {
         let value=s2FailureKnowledgeInput()
@@ -705,6 +780,17 @@ public class TeacherFailureAssetOrchestratorTest {
             @Expect(base.baseRoot.startsWith("/private/tmp/"), true)
             @Expect(teacherResolveArtifactInput(root, base.baseInputRoot, directory: true),
                 base.baseRoot)
+            // TRB-UT: generation baselines come from already canonical JSON rows, never
+            // by reparsing the rendered AGENTS.md or SKILL.md projections.
+            @Expect(base.rulesAssets[0].title, "Existing rule")
+            @Expect(base.rulesAssets[0].baselineContent, "Keep existing rule context.")
+            @Expect(base.rulesAssets[0].trigger, "review")
+            @Expect(base.rulesAssets[0].scope, "global")
+            @Expect(base.skillsAssets[0].title, "Rune-safe review")
+            @Expect(base.skillsAssets[0].version, "1.0.0")
+            @Expect(base.skillsAssets[0].baselineContent,
+                "Review UTF-8 boundaries before rendering bounded text.")
+            @Expect(base.skillsAssets[0].applicability, "text rendering")
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 
@@ -1624,8 +1710,9 @@ public class TeacherFailureAssetOrchestratorTest {
             var baseAHash = ""
             for (asset in base.rulesAssets) { if (asset.assetId == "base-a") { baseAHash = asset.hash } }
             let replaceExecutor = S2CountingFixtureExecutor()
+            let replaceGenerator = S2SizedRuleGenerator(100)
             let replaced = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
-                classification, classification, "base-aware budget", generator, fixtures, fixtures,
+                classification, classification, "base-aware budget", replaceGenerator, fixtures, fixtures,
                 replaceExecutor, unusedKnowledge, ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()),
                 closure, base, "budget-replace-ok", "base-a", "replacement-concept",
                 "unused-skill", "replace", baseAHash, "add", "",

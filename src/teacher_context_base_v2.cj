@@ -123,7 +123,11 @@ private func teacherBaseRules(raw: String): (String, Int64, Array<TeacherContext
             }
             if (lineage == "humaneval_164_derived") { bundleLineage = lineage }
             ids.add(id); identities.add(TeacherContextBaseAssetIdentity(id, canonicalHash,
-                content: content, priority: teacherBaseInt(row, "priority")))
+                content: content, priority: teacherBaseInt(row, "priority"),
+                title: teacherBaseString(row, "title"),
+                baselineContent: teacherBaseString(row, "body"),
+                trigger: teacherBaseString(row, "trigger"),
+                scope: teacherBaseString(row, "scope")))
         }
         case None => throw IllegalArgumentException("candidate_base_composite_mismatch")
     }
@@ -182,7 +186,10 @@ private func teacherBaseSkills(raw: String): (String, Int64, Array<TeacherContex
             }
             if (lineage == "humaneval_164_derived") { bundleLineage = lineage }
             ids.add(id); identities.add(TeacherContextBaseAssetIdentity(id, candidateHash,
-                content: content))
+                content: content, title: teacherBaseString(row, "title"),
+                version: teacherBaseString(row, "version"),
+                baselineContent: teacherBaseString(row, "procedure"),
+                applicability: teacherBaseString(row, "applicability")))
         }
         case None => throw IllegalArgumentException("candidate_base_composite_mismatch")
     }

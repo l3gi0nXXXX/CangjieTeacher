@@ -1,6 +1,7 @@
 package cangjie_teacher_test
 
 import std.unittest.testmacro.*
+import std.collection.*
 import std.fs.*
 import std.time.*
 import cangjie_teacher.*
@@ -45,6 +46,116 @@ class S2DuplicateGenerator <: TeacherFailureAssetGenerator {
 
 @Test
 public class TeacherFailureAssetGeneratorTest {
+    // TRB-UT/TRB-POS/TRB-NEG: replace requests bind typed base fields and reject drift.
+    @TestCase public func trbTypedReplaceBaselineIsCanonicalAndPreserved(): Unit {
+        let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'c'))}"
+        let ruleBase = buildTeacherFailureAssetReplaceBaseline("rules", "existing-rule", oldHash,
+            [TeacherContextBaseAssetIdentity("existing-rule", oldHash, content: "rendered",
+                priority: 91, title: "稳定标题🙂", baselineContent: "历史规则正文 中文",
+                trigger: "原触发条件", scope: "原作用域")])
+        let request = TeacherFailureAssetGenerationRequest(String(Array<Rune>(64, repeat: r'a')),
+            String(Array<Rune>(64, repeat: r'b')), "rules", "新增语义缺口🙂",
+            operation: "replace", baseline: Some<TeacherFailureAssetReplaceBaseline>(ruleBase))
+        let raw = renderTeacherFailureAssetGenerationRequest(request)
+        @Expect(raw.contains("teacher-failure-asset-generation-request-v2"), true)
+        @Expect(raw.contains(ruleBase.baselineHash), true)
+        let parsed = parseTeacherFailureAssetGenerationRequest(raw)
+        @Expect(renderTeacherFailureAssetGenerationRequest(parsed), raw)
+        let good = TeacherFailureAssetGenerationResponse("rules", ruleBase.title,
+            ruleBase.content + "\n\n追加的新规则。", ruleBase.trigger, ruleBase.scope,
+            ruleBase.priority, "")
+        validateTeacherFailureAssetReplacement(request, good)
+
+        let skillBase = buildTeacherFailureAssetReplaceBaseline("skill", "existing-skill", oldHash,
+            [TeacherContextBaseAssetIdentity("existing-skill", oldHash, content: "rendered",
+                title: "稳定技能标题", version: "1.0.0", baselineContent: "历史步骤🙂",
+                applicability: "原适用范围")])
+        let skillRequest = TeacherFailureAssetGenerationRequest(request.failureEvidenceHash,
+            request.classificationEvidenceHash, "skill", request.gapDescription,
+            operation: "replace", baseline: Some<TeacherFailureAssetReplaceBaseline>(skillBase))
+        validateTeacherFailureAssetReplacement(skillRequest,
+            TeacherFailureAssetGenerationResponse("skill", skillBase.title,
+                skillBase.content + "\n\n追加步骤。", "new proposal trigger",
+                skillBase.applicability, 17, ""))
+
+        let diagnostics = ArrayList<String>()
+        try { _ = renderTeacherFailureAssetGenerationRequest(TeacherFailureAssetGenerationRequest(
+            request.failureEvidenceHash, request.classificationEvidenceHash, "rules", "safe gap",
+            operation: "replace")) } catch (e: Exception) { diagnostics.add(e.message) }
+        try { _ = buildTeacherFailureAssetReplaceBaseline("rules", "wrong-id", oldHash,
+            [TeacherContextBaseAssetIdentity("existing-rule", oldHash)]) }
+        catch (e: Exception) { diagnostics.add(e.message) }
+        try { _ = buildTeacherFailureAssetReplaceBaseline("rules", "existing-rule",
+            "sha256:${String(Array<Rune>(64, repeat: r'd'))}",
+            [TeacherContextBaseAssetIdentity("existing-rule", oldHash)]) }
+        catch (e: Exception) { diagnostics.add(e.message) }
+        try { _ = parseTeacherFailureAssetGenerationRequest(raw.replace(ruleBase.baselineHash,
+            "sha256:${String(Array<Rune>(64, repeat: r'0'))}")) }
+        catch (e: Exception) { diagnostics.add(e.message) }
+        try { validateTeacherFailureAssetReplacement(request,
+            TeacherFailureAssetGenerationResponse("rules", "漂移标题", good.content,
+                ruleBase.trigger, ruleBase.scope, ruleBase.priority, "")) }
+        catch (e: Exception) { diagnostics.add(e.message) }
+        try { validateTeacherFailureAssetReplacement(request,
+            TeacherFailureAssetGenerationResponse("rules", ruleBase.title, "仅保留新内容",
+                ruleBase.trigger, ruleBase.scope, ruleBase.priority, "")) }
+        catch (e: Exception) { diagnostics.add(e.message) }
+        try { validateTeacherFailureAssetReplacement(request,
+            TeacherFailureAssetGenerationResponse("rules", ruleBase.title, good.content,
+                ruleBase.trigger, "漂移范围", ruleBase.priority, "")) }
+        catch (e: Exception) { diagnostics.add(e.message) }
+        @Expect(diagnostics.toArray(), ["candidate_replace_baseline_invalid",
+            "candidate_replace_hash_mismatch", "candidate_replace_hash_mismatch",
+            "candidate_replace_baseline_invalid",
+            "candidate_replace_preservation_invalid", "candidate_replace_preservation_invalid",
+            "candidate_replace_preservation_invalid"])
+    }
+
+    // TRB-BND/TRB-HIST: gap keeps its old 8192-byte gate independently of a bounded UTF-8 baseline;
+    // add remains the exact v1 wire contract, including its historical length-only hash check.
+    @TestCase public func trbReplaceBoundaryAndAddV1History(): Unit {
+        let nonHex = String(Array<Rune>(64, repeat: r'z'))
+        let add = TeacherFailureAssetGenerationRequest(nonHex, nonHex, "rules", "Unicode边界🙂 reusable gap")
+        let expected = "{\"schemaVersion\":\"teacher-failure-asset-generation-request-v1\"," +
+            "\"failureEvidenceHash\":\"${nonHex}\",\"classificationEvidenceHash\":\"${nonHex}\"," +
+            "\"lane\":\"rules\",\"gapDescription\":\"Unicode边界🙂 reusable gap\"}"
+        @Expect(renderTeacherFailureAssetGenerationRequest(add), expected)
+
+        let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'e'))}"
+        let base = buildTeacherFailureAssetReplaceBaseline("skill", "utf8-skill", oldHash,
+            [TeacherContextBaseAssetIdentity("utf8-skill", oldHash, title: "标题🙂",
+                version: "1.0.0", baselineContent: String(Array<Rune>(6000, repeat: r'界')),
+                applicability: "中文与 emoji🙂")])
+        let gap = String(Array<Rune>(8192, repeat: r'x'))
+        let request = TeacherFailureAssetGenerationRequest(String(Array<Rune>(64, repeat: r'a')),
+            String(Array<Rune>(64, repeat: r'b')), "skill", gap, operation: "replace",
+            baseline: Some<TeacherFailureAssetReplaceBaseline>(base))
+        let rendered = renderTeacherFailureAssetGenerationRequest(request)
+        @Expect(rendered.toArray().size > 8192, true)
+        @Expect(rendered.toArray().size <= 32768, true)
+        @Expect(parseTeacherFailureAssetGenerationRequest(rendered).gapDescription.toArray().size,
+            Int64(8192))
+        var longGap = ""
+        try { _ = renderTeacherFailureAssetGenerationRequest(TeacherFailureAssetGenerationRequest(
+            request.failureEvidenceHash, request.classificationEvidenceHash, "skill", gap + "x",
+            operation: "replace", baseline: request.baseline)) }
+        catch (e: Exception) { longGap = e.message }
+        @Expect(longGap, "candidate_generation_invalid")
+
+        let oversized = buildTeacherFailureAssetReplaceBaseline("rules", "wide-rule", oldHash,
+            [TeacherContextBaseAssetIdentity("wide-rule", oldHash, priority: 1,
+                title: String(Array<Rune>(8192, repeat: r't')),
+                baselineContent: String(Array<Rune>(8192, repeat: r'c')),
+                trigger: String(Array<Rune>(8192, repeat: r'g')),
+                scope: String(Array<Rune>(8192, repeat: r's')))])
+        var total = ""
+        try { _ = renderTeacherFailureAssetGenerationRequest(TeacherFailureAssetGenerationRequest(
+            request.failureEvidenceHash, request.classificationEvidenceHash, "rules", "safe gap",
+            operation: "replace", baseline: Some<TeacherFailureAssetReplaceBaseline>(oversized))) }
+        catch (e: Exception) { total = e.message }
+        @Expect(total, "candidate_generation_invalid")
+    }
+
     // R6-T2-UT/POS/NEG: generator process response is lane-bound and canonical.
     @TestCase public func r6T2StrictGeneratorProcessContract(): Unit {
         let root = "/tmp/teacher-r6-generator-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
