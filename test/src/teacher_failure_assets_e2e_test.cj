@@ -123,18 +123,23 @@ private func r6ProviderRuntimeScript(): String {
     "#!/bin/zsh\ntools_seen=0\nsettings_seen=0\nmodel=''\nwhile (( $# > 0 )); do\n" +
         "  case \"$1\" in\n    --tools) [[ -z \"$2\" ]] || exit 21; tools_seen=1; shift 2;;\n" +
         "    --setting-sources) [[ -z \"$2\" ]] || exit 22; settings_seen=1; shift 2;;\n" +
-        "    --max-turns) [[ \"$2\" == 2 ]] || exit 23; shift 2;;\n" +
+        "    --max-turns) [[ \"$2\" == 1 ]] || exit 23; shift 2;;\n" +
         "    --model) model=\"$2\"; shift 2;;\n" +
-        "    --session-id|--mcp-config|--json-schema|--output-format) shift 2;;\n" +
+        "    --json-schema) exit 28;;\n" +
+        "    --session-id|--mcp-config|--output-format) shift 2;;\n" +
         "    -p|--bare|--disable-slash-commands|--verbose|--no-session-persistence|" +
         "--strict-mcp-config|--dangerously-skip-permissions) shift;;\n" +
         "    *) exit 24;;\n  esac\ndone\n" +
         "(( tools_seen == 1 && settings_seen == 1 )) || exit 25\n" +
         "prompt=$(<&0)\n[[ \"$prompt\" == *candidateVisibleProjection* ]] || exit 26\n" +
         "[[ \"$prompt\" != *expectedEvidence* && \"$prompt\" != *'\\\"passed\\\"'* ]] || exit 27\n" +
+        "print -r -- \"{\\\"type\\\":\\\"system\\\",\\\"subtype\\\":\\\"init\\\",\\\"model\\\":\\\"${"$"}{model}\\\"}\"\n" +
+        "print -r -- \"{\\\"type\\\":\\\"assistant\\\",\\\"message\\\":{\\\"role\\\":\\\"assistant\\\"," +
+        "\\\"model\\\":\\\"${"$"}{model:l}\\\",\\\"content\\\":[{\\\"type\\\":\\\"text\\\"," +
+        "\\\"text\\\":\\\"{\\\\\\\"solution_cj\\\\\\\":\\\\\\\"passed\\\\\\\"}\\\"}]}}\"\n" +
         "print -r -- \"{\\\"type\\\":\\\"result\\\",\\\"subtype\\\":\\\"success\\\"," +
         "\\\"is_error\\\":false,\\\"modelUsage\\\":{\\\"${"$"}{model}\\\":{}}," +
-        "\\\"structured_output\\\":{\\\"solution_cj\\\":\\\"passed\\\"}}\"\n"
+        "\\\"result\\\":\\\"{\\\\\\\"solution_cj\\\\\\\":\\\\\\\"passed\\\\\\\"}\\\"}\"\n"
 }
 
 private func r6FixedAdapterScript(response: String, expectedProviderRuntime!: String = ""): String {

@@ -64,8 +64,11 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
         } else if (nestedEvidence) {
             "{\"solution_cj\":\"{\\\"actualEvidence\\\":\\\"positive_passed\\\"}\"}"
         } else { "{\"solution_cj\":\"positive_passed\"}" }
+        let escapedStructured=structured.replace("\\","\\\\").replace("\"","\\\"")
+        let textEvent="{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\","+
+            "\"model\":\"glm-5.2\",\"content\":[{\"type\":\"text\",\"text\":\"${escapedStructured}\"}]}}"
         let envelope = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false," +
-            "\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":${structured}}"
+            "\"modelUsage\":{\"GLM-5.2\":{}},\"result\":\"${escapedStructured}\"}"
         let padding = String(Array<Rune>(streamPaddingSize, repeat: r'x'))
         let wrappedMode = structuredFallbackMode.startsWith("wrapped")
         let initEvent = "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"" +
@@ -110,10 +113,10 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
         let output = if (wrappedMode) { "[${initEvent},${tool},${wrappedTerminal}]" }
             else if (!structuredFallbackMode.isEmpty()) { fallback }
             else if (malformed) { "{malformed" }
-            else if (duplicateTerminal) { "[${initEvent},${envelope},${envelope}]" }
-            else if (trailingAfterTerminal) { "[${initEvent},${envelope},${initEvent}]" }
-            else if (streamArray) { "[${initEvent},${envelope}]" }
-            else { envelope }
+            else if (duplicateTerminal) { "[${initEvent},${textEvent},${envelope},${envelope}]" }
+            else if (trailingAfterTerminal) { "[${initEvent},${textEvent},${envelope},${initEvent}]" }
+            else if (streamArray) { "[${initEvent},${textEvent},${envelope}]" }
+            else { initEvent+"\n"+textEvent+"\n"+envelope }
         if (invalidEncoding) {
             File.writeTo(Path("${spec.cwd}/transcript.json"), [UInt8(0xff)])
         }
@@ -162,7 +165,7 @@ public class TeacherFailureAssetTestExecutorTest {
     @TestCase public func r6T1IdentityAndTranscriptContract(): Unit {
         // Frozen against CKB ckbStudentCompletionCommandHash("GLM-5.2").
         @Expect(teacherStudentCompletionCommandHash("GLM-5.2"),
-            "sha256:fcf09d20b076d47591ed527edb6a0321bb2741809b485469ec7665f06653c39f")
+            "sha256:bdc79eb008b91b805475cf28cda90445f879dbf00d28e61cbfa040ef674a8a93")
         @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
             "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
             .contains("CLAUDE_CODE_DISABLE_THINKING=1"), true)
@@ -183,7 +186,10 @@ public class TeacherFailureAssetTestExecutorTest {
             .contains("CLAUDE_CODE_MAX_OUTPUT_TOKENS=65536"), true)
         @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
             "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
-            .contains("--max-turns 2"), true)
+            .contains("--max-turns 1"), true)
+        @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
+            "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
+            .contains("--json-schema"), false)
         @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
             "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
             .contains("CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}'"), true)

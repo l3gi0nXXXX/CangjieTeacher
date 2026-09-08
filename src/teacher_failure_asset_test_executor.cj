@@ -152,7 +152,6 @@ public func teacherStudentCompletionOutputSchema(): String {
 
 public func teacherStudentCompletionCommand(groupRoot: String, runtimeHome: String,
     profile: String, runtime: String, model: String, transcript: String, stderr: String): String {
-    let schema = teacherStudentCompletionOutputSchema()
     let command = "session_id=$(uuidgen | tr '[:upper:]' '[:lower:]'); printf '%s' \"$session_id\" > " +
         teacherStudentShellQuote("${groupRoot}/session-id.attempt-1.txt") + "; HOME=" +
         teacherStudentShellQuote(runtimeHome) + " PATH=" + teacherStudentShellQuote("${runtimeHome}/bin") +
@@ -169,11 +168,10 @@ public func teacherStudentCompletionCommand(groupRoot: String, runtimeHome: Stri
         " CLAUDE_CODE_EFFORT_LEVEL=low CLAUDE_CODE_MAX_OUTPUT_TOKENS=65536 MAX_THINKING_TOKENS=1024" +
         " CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}' sandbox-exec -f " +
         teacherStudentShellQuote(profile) + " " + teacherStudentShellQuote(runtime) +
-        " -p --bare --tools '' --disable-slash-commands --setting-sources '' --max-turns 2" +
+        " -p --bare --tools '' --disable-slash-commands --setting-sources '' --max-turns 1" +
         " --verbose --no-session-persistence --session-id \"$session_id\" --model " +
         teacherStudentShellQuote(model) + " --output-format stream-json --strict-mcp-config --mcp-config " +
-        teacherStudentShellQuote("${runtimeHome}/mcp-config.json") + " --json-schema " +
-        teacherStudentShellQuote(schema) + " --dangerously-skip-permissions < " +
+        teacherStudentShellQuote("${runtimeHome}/mcp-config.json") + " --dangerously-skip-permissions < " +
         teacherStudentShellQuote("${runtimeHome}/prompt.final.md") + " > " +
         teacherStudentShellQuote(transcript) + " 2> " + teacherStudentShellQuote(stderr)
     command
@@ -586,6 +584,50 @@ private func teacherStudentNormalizeActualEvidence(solution: String): String {
     actual
 }
 
+private func teacherStudentTerminalTextSolution(events: ArrayList<JsonObject>,
+    terminal: JsonObject, model: String): String {
+    var initCount: Int64 = 0; var observedModel = ""; var toolEvents: Int64 = 0
+    var textCount: Int64 = 0; var text = ""; var textModel = ""
+    for (event in events) {
+        let eventType = teacherValidationString(event, "type")
+        if (eventType == "system" && teacherValidationString(event, "subtype") == "init") {
+            initCount += 1; observedModel = teacherValidationString(event, "model")
+        }
+        if (eventType != "assistant" && eventType != "user") { continue }
+        let message = try { event.get("message").getOrThrow().asObject() }
+            catch (_: Exception) { continue }
+        let content = try { message.get("content").getOrThrow().asArray().getItems() }
+            catch (_: Exception) { continue }
+        for (value in content) {
+            let entry = try { value.asObject() } catch (_: Exception) { continue }
+            let kind = teacherValidationString(entry, "type")
+            if (kind == "tool_use" || kind == "tool_result") { toolEvents += 1 }
+            if (eventType == "assistant" && kind == "text") {
+                textCount += 1; text = teacherValidationString(entry, "text")
+                textModel = teacherValidationString(message, "model")
+            }
+        }
+    }
+    if (toolEvents != 0) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
+    if (initCount != 1 || observedModel != model || textCount != 1 ||
+        textModel != model.toAsciiLower()) {
+        throw IllegalArgumentException("student_validation_identity_mismatch")
+    }
+    let payload = teacherValidationString(terminal, "result")
+    if (payload.isEmpty() || text != payload) {
+        throw IllegalArgumentException("candidate_test_evidence_invalid")
+    }
+    let object = JsonValue.fromStr(payload).asObject()
+    if (object.getFields().size != 1) {
+        throw IllegalArgumentException("candidate_test_evidence_invalid")
+    }
+    let solution = teacherValidationString(object, "solution_cj")
+    if (payload != "{\"solution_cj\":\"${teacherStudentEscape(solution)}\"}") {
+        throw IllegalArgumentException("candidate_test_evidence_invalid")
+    }
+    solution
+}
+
 private func teacherStudentClaudeSolution(raw: String, model: String): String {
     try {
         let events = teacherStudentCompletionEvents(raw)
@@ -632,7 +674,11 @@ private func teacherStudentClaudeSolution(raw: String, model: String): String {
         if (usage.getFields().size != 1 || !observedModel) {
             throw IllegalArgumentException("student_validation_identity_mismatch")
         }
-        let structured = terminalObject.get("structured_output").getOrThrow().asObject()
+        let structured = match (terminalObject.get("structured_output")) {
+            case Some(value) => value.asObject()
+            case None => return teacherStudentNormalizeActualEvidence(
+                teacherStudentTerminalTextSolution(events, terminalObject, model))
+        }
         if (structured.getFields().size != 1) {
             throw IllegalArgumentException("candidate_test_evidence_invalid")
         }
