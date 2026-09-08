@@ -93,8 +93,9 @@ public func executeTeacherFailureClaudeClassifier(args: Array<String>,
         result.diagnostic = e.message; return result
     }
     let workspace = canonicalize(Path(request).parent).toString()
-    let schema = failureClaudeSchema()
-    let prompt = "Classify this sanitized Cangjie Student failure. Return only the schema object. " +
+    let prompt = "Classify this sanitized Cangjie Student failure. Return exactly one compact raw JSON object " +
+        "with only gapKind, knowledgeEligible, skillEligible, rulesEligible, and classificationReasonCode. " +
+        "Do not emit reasoning, prose, Markdown, code fences, or leading/trailing text. " +
         "Choose exactly one valid gapKind/eligibility/reason combination. Reusable missing facts use " +
         "knowledge_gap/missing_versioned_fact; reusable procedures use procedure_gap/missing_reusable_procedure; " +
         "global behavioral constraints use rules_gap/missing_global_invariant; combinations use the matching " +
@@ -110,8 +111,8 @@ public func executeTeacherFailureClaudeClassifier(args: Array<String>,
             ["-p", prompt, "--bare", "--tools", "", "--disable-slash-commands",
              "--setting-sources", "", "--max-turns", "1", "--verbose",
              "--no-session-persistence", "--model", FAILURE_CLAUDE_MODEL,
-             "--output-format", "json", "--strict-mcp-config", "--mcp-config",
-             "{\"mcpServers\":{}}", "--json-schema", schema,
+             "--output-format", "stream-json", "--strict-mcp-config", "--mcp-config",
+             "{\"mcpServers\":{}}",
              "--dangerously-skip-permissions"], workspace,
             env: failureClaudeProviderEnvironment(), timeoutMillis: timeoutMillis))
         if (process.timedOut) { result.diagnostic = "classifier_timeout"; return result }
@@ -184,11 +185,60 @@ private func failureClaudeRequestHash(raw: String): String {
     } catch (_: Exception) { throw IllegalArgumentException("request_contract_invalid") }
 }
 
-private func failureClaudeTerminal(raw: String): String {
+private func failureClaudeEvents(raw: String): ArrayList<JsonObject> {
+    let events = ArrayList<JsonObject>()
     try {
         let value = JsonValue.fromStr(raw)
-        let object = try { value.asObject() } catch (_: Exception) {
-            failureClaudeVerboseTerminal(value)
+        try { events.add(value.asObject()); return events } catch (_: Exception) {}
+        for (item in value.asArray().getItems()) { events.add(item.asObject()) }
+        if (!events.isEmpty()) { return events }
+    } catch (_: Exception) {}
+    try {
+        for (line in raw.split("\n")) {
+            if (!line.trimAscii().isEmpty()) { events.add(JsonValue.fromStr(line).asObject()) }
+        }
+    } catch (_: Exception) { throw IllegalArgumentException("malformed_terminal_json") }
+    if (events.isEmpty()) { throw IllegalArgumentException("malformed_terminal_json") }
+    events
+}
+
+private func failureClaudeTerminal(raw: String): String {
+    try {
+        let events = failureClaudeEvents(raw)
+        var initCount: Int64 = 0; var observedModel = ""
+        var terminalCount: Int64 = 0; var terminal: ?JsonObject = None
+        var textCount: Int64 = 0; var text = ""; var textModel = ""
+        var toolEvents: Int64 = 0
+        for (object in events) {
+            let kind = failureClaudeString(object, "type")
+            if (kind == "system" && failureClaudeString(object, "subtype") == "init") {
+                initCount += 1; observedModel = failureClaudeString(object, "model")
+            }
+            if (kind == "result") { terminalCount += 1; terminal = Some<JsonObject>(object) }
+            if (kind != "assistant" && kind != "user") { continue }
+            let message = try { object.get("message").getOrThrow().asObject() }
+                catch (_: Exception) { continue }
+            let content = try { message.get("content").getOrThrow().asArray().getItems() }
+                catch (_: Exception) { continue }
+            for (value in content) {
+                let entry = try { value.asObject() } catch (_: Exception) { continue }
+                let contentKind = failureClaudeString(entry, "type")
+                if (contentKind == "tool_use" || contentKind == "tool_result") { toolEvents += 1 }
+                if (kind == "assistant" && contentKind == "text") {
+                    textCount += 1; text = failureClaudeString(entry, "text")
+                    textModel = failureClaudeString(message, "model")
+                }
+            }
+        }
+        if (terminalCount != 1) { throw IllegalArgumentException("missing_or_duplicate_terminal_result") }
+        let object = match (terminal) { case Some(value) => value case None =>
+            throw IllegalArgumentException("missing_or_duplicate_terminal_result") }
+        if (events.size > 1) {
+            if (initCount == 0) { throw IllegalArgumentException("missing_init") }
+            if (initCount > 1) { throw IllegalArgumentException("duplicate_init") }
+            if (observedModel != FAILURE_CLAUDE_MODEL) {
+                throw IllegalArgumentException("observed_model_mismatch")
+            }
         }
         if (failureClaudeString(object, "type") != "result" ||
             failureClaudeString(object, "subtype") != "success" || failureClaudeBool(object, "is_error")) {
@@ -199,38 +249,20 @@ private func failureClaudeTerminal(raw: String): String {
         match (usage.get(FAILURE_CLAUDE_MODEL)) { case Some(_) => (); case None => throw IllegalArgumentException("observed_model_mismatch") }
         match (object.get("structured_output")) {
             case Some(value) => value.toString()
-            case None => throw IllegalArgumentException("malformed_structured_output")
+            case None =>
+                if (toolEvents != 0 || initCount != 1 || observedModel != FAILURE_CLAUDE_MODEL ||
+                    textCount != 1 || textModel != FAILURE_CLAUDE_MODEL.toAsciiLower()) {
+                    throw IllegalArgumentException("provider_identity_mismatch")
+                }
+                let payload = failureClaudeString(object, "result")
+                if (payload.isEmpty() || payload != text) {
+                    throw IllegalArgumentException("response_contract_invalid")
+                }
+                _ = JsonValue.fromStr(payload).asObject()
+                payload
         }
     } catch (e: IllegalArgumentException) { throw e }
     catch (_: Exception) { throw IllegalArgumentException("malformed_terminal_json") }
-}
-
-private func failureClaudeVerboseTerminal(value: JsonValue): JsonObject {
-    let items = value.asArray().getItems()
-    var initialized = false
-    var terminal: ?JsonObject = None
-    for (item in items) {
-        let object = item.asObject()
-        let kind = failureClaudeString(object, "type")
-        let subtype = failureClaudeString(object, "subtype")
-        if (kind == "system" && subtype == "init") {
-            if (initialized) { throw IllegalArgumentException("duplicate_init") }
-            initialized = true
-            if (failureClaudeString(object, "model") != FAILURE_CLAUDE_MODEL) {
-                throw IllegalArgumentException("observed_model_mismatch")
-            }
-        } else if (kind == "result") {
-            match (terminal) {
-                case Some(_) => throw IllegalArgumentException("missing_or_duplicate_terminal_result")
-                case None => terminal = Some<JsonObject>(object)
-            }
-        }
-    }
-    if (!initialized) { throw IllegalArgumentException("missing_init") }
-    match (terminal) {
-        case Some(object) => object
-        case None => throw IllegalArgumentException("missing_or_duplicate_terminal_result")
-    }
 }
 
 private func failureClaudeSeal(hash: String, raw: String): String {

@@ -47,6 +47,13 @@ private class FailureProviderFake <: TeacherCommandExecutor {
         if (mode == "invalid_utf8") { return TeacherProcessResult(0, "invalid_response_encoding") }
         let terminal = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false," +
             "\"modelUsage\":{\"GLM-5.2\":{}},\"structured_output\":${structured}}"
+        if (mode == "terminal_text") {
+            let escaped = structured.replace("\\", "\\\\").replace("\"", "\\\"")
+            return TeacherProcessResult(0,
+                "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}\n" +
+                "{\"type\":\"assistant\",\"message\":{\"model\":\"glm-5.2\",\"content\":[{\"type\":\"text\",\"text\":\"${escaped}\"}]}}\n" +
+                "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}},\"result\":\"${escaped}\"}\n")
+        }
         if (mode.startsWith("verbose")) {
             let initModel = if (mode == "verbose_wrong_model") { "wrong-model" } else { "GLM-5.2" }
             let initEvent = "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"${initModel}\"}"
@@ -239,7 +246,7 @@ public class TeacherFailureProviderClassifierTest {
         } finally { try { remove(Path(fixture[0]), recursive: true) } catch (_: Exception) {} }
     }
 
-    @TestCase public func claudeAdapterUsesFrozenSingleTurnStructuredOutputProfile(): Unit {
+    @TestCase public func claudeAdapterUsesFrozenSingleTurnTerminalJsonProfile(): Unit {
         let fixture = prepareFailureRoot("claude-profile")
         let provider = FailureProviderFake()
         try {
@@ -249,12 +256,13 @@ public class TeacherFailureProviderClassifierTest {
                 timeoutMillis: 1000).ok, true)
             for (value in ["--bare", "--tools", "--disable-slash-commands",
                 "--setting-sources", "--max-turns", "1", "--verbose",
-                "--no-session-persistence", "--output-format", "json",
-                "--strict-mcp-config", "--json-schema",
+                "--no-session-persistence", "--output-format", "stream-json",
+                "--strict-mcp-config",
                 "--dangerously-skip-permissions"]) {
                 @Expect(provider.observedArgs.contains(value), true)
             }
             @Expect(provider.observedArgs.contains("--effort"), false)
+            @Expect(provider.observedArgs.contains("--json-schema"), false)
             let prompt = provider.observedArgs[1]
             for (mapping in ["knowledge_gap/missing_versioned_fact",
                 "procedure_gap/missing_reusable_procedure", "rules_gap/missing_global_invariant",
@@ -264,6 +272,19 @@ public class TeacherFailureProviderClassifierTest {
             @Expect(prompt.contains("Classify the root cause, not a surfaced compiler symptom."), true)
             @Expect(prompt.contains("A fact already supplied by the authority is not missing knowledge."), true)
             @Expect(prompt.contains("evaluator-owned completion-only boundary"), true)
+        } finally { try { remove(Path(fixture[0]), recursive: true) } catch (_: Exception) {} }
+    }
+
+    @TestCase public func claudeAdapterAcceptsStrictTerminalTextJson(): Unit {
+        let fixture = prepareFailureRoot("claude-terminal-text")
+        try {
+            let result = executeTeacherFailureClaudeClassifier(
+                ["--request", fixture[1], "--output", fixture[2]],
+                executor: FailureProviderFake(mode: "terminal_text"), claudeExecutable: "/fake/claude",
+                timeoutMillis: 1000)
+            @Expect(result.ok, true); @Expect(result.diagnostic, "ok")
+            @Expect(parseTeacherFailureAssetClassifierResponse(
+                teacherReadUtf8File(fixture[2]).trimAscii()).gapKind, "rules_gap")
         } finally { try { remove(Path(fixture[0]), recursive: true) } catch (_: Exception) {} }
     }
 
