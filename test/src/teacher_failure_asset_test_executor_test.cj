@@ -417,11 +417,11 @@ public class TeacherFailureAssetTestExecutorTest {
             @Expect(observedResult[0].actualEvidence, "positive_passed")
 
             // SVTB-UT/BND/POS/NEG: the real GLM-5.2 65,536-token telemetry stream fits
-            // the bounded audit envelope; the first byte beyond 16 MiB remains rejected
+            // the CKB-aligned audit envelope; the first byte beyond 32 MiB remains rejected
             // without allocating an over-limit response in the 64 MiB test process.
             @Expect(teacherStudentValidationResponseWithinBudget(13073134), true)
-            @Expect(teacherStudentValidationResponseWithinBudget(16777216), true)
-            @Expect(teacherStudentValidationResponseWithinBudget(16777217), false)
+            @Expect(teacherStudentValidationResponseWithinBudget(33554432), true)
+            @Expect(teacherStudentValidationResponseWithinBudget(33554433), false)
             @Expect(teacherStudentValidationResponseWithinBudget(-1), false)
 
             Directory.create(Path("${root}/workspace-invalid-nested"), recursive: true)

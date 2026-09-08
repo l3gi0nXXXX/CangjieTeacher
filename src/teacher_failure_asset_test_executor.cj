@@ -12,9 +12,9 @@ import stdx.crypto.digest.SHA256
 import stdx.encoding.json.*
 
 // GLM-5.2 can emit one bounded thinking-token telemetry frame per output token even
-// when thinking content is disabled. Keep the complete audit stream, while bounding
-// it consistently with the configured 65,536-token completion budget.
-private let STUDENT_VALIDATION_RESPONSE_MAX_BYTES: Int64 = 16777216
+// when thinking content is disabled. Keep the complete audit stream and use the same
+// 32 MiB transcript boundary as the CKB strict Student runner.
+private let STUDENT_VALIDATION_RESPONSE_MAX_BYTES: Int64 = 33554432
 
 public func teacherStudentValidationResponseWithinBudget(byteCount: Int64): Bool {
     byteCount >= 0 && byteCount <= STUDENT_VALIDATION_RESPONSE_MAX_BYTES
