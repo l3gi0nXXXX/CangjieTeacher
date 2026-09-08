@@ -50,6 +50,8 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
     public var nestedEvidence = false
     public var structuredFallbackMode = ""
     public var streamPaddingSize: Int64 = 0
+    public var thinkingTelemetryFrames: Int64 = 0
+    public var trailingThinkingAfterTerminal = false
     public var exitCode: Int64 = 0
     public func execute(spec: TeacherStudentRuntimeSpec): TeacherStudentRuntimeResult {
         calls += 1
@@ -110,11 +112,21 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
             "[${initEvent},${tool},${tool},${ack}]"
         } else { "[${initEvent},${tool},${ack}]" }
         let wrappedTerminal = "{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"is_error\":true}"
+        var telemetry = ""
+        for (_ in 0..thinkingTelemetryFrames) {
+            telemetry += "{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"token_count\":1}\n"
+        }
+        let trailingTelemetry = if (trailingThinkingAfterTerminal) {
+            "\n{\"type\":\"system\",\"subtype\":\"thinking_tokens\",\"token_count\":1}"
+        } else { "" }
         let output = if (wrappedMode) { "[${initEvent},${tool},${wrappedTerminal}]" }
             else if (!structuredFallbackMode.isEmpty()) { fallback }
             else if (malformed) { "{malformed" }
             else if (duplicateTerminal) { "[${initEvent},${textEvent},${envelope},${envelope}]" }
             else if (trailingAfterTerminal) { "[${initEvent},${textEvent},${envelope},${initEvent}]" }
+            else if (thinkingTelemetryFrames > 0) {
+                initEvent+"\n"+telemetry+textEvent+"\n"+envelope+trailingTelemetry
+            }
             else if (streamArray) { "[${initEvent},${textEvent},${envelope}]" }
             else { initEvent+"\n"+textEvent+"\n"+envelope }
         if (invalidEncoding) {
@@ -423,6 +435,28 @@ public class TeacherFailureAssetTestExecutorTest {
             @Expect(teacherStudentValidationResponseWithinBudget(33554432), true)
             @Expect(teacherStudentValidationResponseWithinBudget(33554433), false)
             @Expect(teacherStudentValidationResponseWithinBudget(-1), false)
+
+            Directory.create(Path("${root}/workspace-thinking-telemetry"), recursive: true)
+            let telemetryRunner = R6StudentVerifierRunner(); telemetryRunner.thinkingTelemetryFrames = 3
+            let telemetryExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                "${canonical}/workspace-thinking-telemetry", "${canonical}/completion-control.json",
+                identity, executor: telemetryRunner)
+            let telemetryResult = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], telemetryExecutor,
+                buildTeacherAssetValidationTarget("rules", "thinking-telemetry", "none", identity))
+            @Expect(telemetryResult[0].actualEvidence, "positive_passed")
+
+            Directory.create(Path("${root}/workspace-trailing-thinking-telemetry"), recursive: true)
+            let trailingTelemetryRunner = R6StudentVerifierRunner()
+            trailingTelemetryRunner.thinkingTelemetryFrames = 1
+            trailingTelemetryRunner.trailingThinkingAfterTerminal = true
+            let trailingTelemetryExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                "${canonical}/workspace-trailing-thinking-telemetry", "${canonical}/completion-control.json",
+                identity, executor: trailingTelemetryRunner)
+            var trailingTelemetryDiagnostic = ""
+            try { _ = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], trailingTelemetryExecutor,
+                buildTeacherAssetValidationTarget("rules", "trailing-thinking-telemetry", "none", identity)) }
+            catch (e: Exception) { trailingTelemetryDiagnostic = e.message }
+            @Expect(trailingTelemetryDiagnostic, "candidate_test_evidence_invalid")
 
             Directory.create(Path("${root}/workspace-invalid-nested"), recursive: true)
             let nestedRunner = R6StudentVerifierRunner(); nestedRunner.invalidNestedEvidence = true
