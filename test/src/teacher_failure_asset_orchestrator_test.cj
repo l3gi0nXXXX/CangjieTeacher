@@ -426,7 +426,8 @@ public class TeacherFailureAssetOrchestratorTest {
             let ruleProposals = generateTeacherFailureAssetProposals(
                 reconcileTeacherFailureAssetClassifications(ruleClassification, ruleClassification), "safe rule gap",
                 ruleGenerator, base: Some<TeacherContextBaseStateV2>(base),
-                ruleId: rule.assetId, ruleOperation: "replace", ruleExpectedOldHash: rule.hash)
+                ruleId: rule.assetId, ruleConceptId: rule.conceptId,
+                ruleOperation: "replace", ruleExpectedOldHash: rule.hash)
             @Expect(ruleProposals.size, 1)
             @Expect(ruleProposals[0].title, rule.title)
             @Expect(ruleProposals[0].content.startsWith(rule.baselineContent + "\n\n"), true)
@@ -452,6 +453,151 @@ public class TeacherFailureAssetOrchestratorTest {
                 case None => throw IllegalArgumentException("test_fixture_invalid")
             }
             @Expect(skillBaseline.version, "1.0.0")
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
+    // TRB-POS/TRB-NEG: real build/export/reparse paths preserve both replace lanes,
+    // while stale identity, concept drift, and body deletion stop before fixture execution.
+    @TestCase public func trbRealBuildReplacesRuleAndSkillWithoutLosingBaseline(): Unit {
+        let root = "/tmp/teacher-trb-real-build-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/exports"), recursive: true)
+            teacherCopyTree("fixtures/failure_assets_e2e/base-context", "${root}/base-context")
+            let failure = parseTeacherCompletionFailureInput(teacherReadUtf8File(
+                "fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
+            let source = buildTeacherContextSourceManifest("completion_failures",
+                ["sha256:${failure.evidenceHash}"])
+            Directory.create(Path("${root}/source/sources"), recursive: true)
+            Directory.create(Path("${root}/protected"), recursive: true)
+            _ = teacherAtomicWrite("${root}/source/source-manifest.json",
+                renderTeacherContextSourceManifest(source) + "\n")
+            _ = teacherAtomicWrite("${root}/source/sources/completion-failure.json",
+                renderTeacherCompletionFailureInput(failure) + "\n")
+            _ = teacherAtomicWrite("${root}/protected/completion-failure.json",
+                renderTeacherCompletionFailureInput(failure) + "\n")
+            let closure = loadTeacherContextSourceClosure(root, "${root}/source", "${root}/protected")
+            let base = s2Base(root)
+            let atom = s2AtomBundle("sha256:${String(Array<Rune>(64, repeat: r'4'))}",
+                "humaneval_164_derived")
+            let unusedKnowledge = TeacherFailureKnowledgeRequest("unused", "unused", atom[0], atom[1],
+                "${root}/unused", closure.protectedArtifacts)
+
+            let ruleBase = base.rulesAssets[0]
+            let ruleClassification = s2InternalClassification(
+                "rules_gap", false, false, true, "missing_global_invariant")
+            let ruleExecutor = S2CountingFixtureExecutor()
+            let ruleBuilt = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                ruleClassification, ruleClassification, "append rule guidance",
+                S2ReplaceBaselineGenerator(), s2FullFixtures("trb-rule"),
+                s2FullFixtures("unused-skill"), ruleExecutor, unusedKnowledge,
+                ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()), closure, base,
+                "trb-rule-replace", ruleBase.assetId, ruleBase.conceptId, "unused-skill",
+                "replace", ruleBase.hash, "add", "", root, "${root}/exports"))
+            let ruleCandidate = match (ruleBuilt.candidateSetV2) {
+                case Some(value) => value
+                case None => throw IllegalArgumentException("test_fixture_invalid")
+            }
+            @Expect(ruleExecutor.calls, Int64(7))
+            @Expect(ruleCandidate.rules.count, base.rulesCount)
+            @Expect(ruleCandidate.rules.visibleContent.contains(
+                ruleBase.baselineContent + "\n\n追加新约束🙂"), true)
+            let reparsedRule = parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/trb-rule-replace", baseContextRoot: "${root}/base-context")
+            @Expect(reparsedRule.candidateSetHash, ruleCandidate.candidateSetHash)
+            let ruleManifest = JsonValue.fromStr(teacherReadUtf8File("${root}/exports/trb-rule-replace/" +
+                "rules/${ruleBase.assetId}/candidate-manifest.json").trimAscii()).asObject()
+            @Expect(ruleManifest.get("title").getOrThrow().asString().getValue(), ruleBase.title)
+            @Expect(ruleManifest.get("conceptId").getOrThrow().asString().getValue(), ruleBase.conceptId)
+            @Expect(ruleManifest.get("body").getOrThrow().asString().getValue(),
+                ruleBase.baselineContent + "\n\n追加新约束🙂")
+            @Expect(ruleManifest.get("trigger").getOrThrow().asString().getValue(), ruleBase.trigger)
+            @Expect(ruleManifest.get("scope").getOrThrow().asString().getValue(), ruleBase.scope)
+            let ruleOperation = teacherReadUtf8File("${root}/exports/trb-rule-replace/rules/" +
+                "${ruleBase.assetId}/operation.json")
+            @Expect(ruleOperation.contains("\"operation\":\"replace\""), true)
+            @Expect(ruleOperation.contains("\"expectedOldHash\":\"${ruleBase.hash}\""), true)
+
+            let skillBase = base.skillsAssets[0]
+            let skillClassification = s2InternalClassification(
+                "procedure_gap", false, true, false, "missing_reusable_procedure")
+            let skillExecutor = S2CountingFixtureExecutor()
+            let skillBuilt = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                skillClassification, skillClassification, "append skill guidance",
+                S2ReplaceBaselineGenerator(), s2FullFixtures("unused-rule"),
+                s2FullFixtures("trb-skill"), skillExecutor, unusedKnowledge,
+                ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()), closure, base,
+                "trb-skill-replace", "unused-rule", "unused-concept", skillBase.assetId,
+                "add", "", "replace", skillBase.hash, root, "${root}/exports"))
+            let skillCandidate = match (skillBuilt.candidateSetV2) {
+                case Some(value) => value
+                case None => throw IllegalArgumentException("test_fixture_invalid")
+            }
+            @Expect(skillExecutor.calls, Int64(7))
+            @Expect(skillCandidate.skills.count, base.skillsCount)
+            @Expect(skillCandidate.skills.visibleContent.contains(
+                skillBase.baselineContent + "\n\n追加新约束🙂"), true)
+            let reparsedSkill = parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/trb-skill-replace", baseContextRoot: "${root}/base-context")
+            @Expect(reparsedSkill.candidateSetHash, skillCandidate.candidateSetHash)
+            let skillManifest = JsonValue.fromStr(teacherReadUtf8File("${root}/exports/trb-skill-replace/" +
+                "skills/${skillBase.assetId}/candidate-manifest.json").trimAscii()).asObject()
+            @Expect(skillManifest.get("title").getOrThrow().asString().getValue(), skillBase.title)
+            @Expect(skillManifest.get("version").getOrThrow().asString().getValue(), skillBase.version)
+            @Expect(skillManifest.get("procedure").getOrThrow().asString().getValue(),
+                skillBase.baselineContent + "\n\n追加新约束🙂")
+            @Expect(skillManifest.get("applicability").getOrThrow().asString().getValue(),
+                skillBase.applicability)
+            let skillOperation = teacherReadUtf8File("${root}/exports/trb-skill-replace/skills/" +
+                "${skillBase.assetId}/operation.json")
+            @Expect(skillOperation.contains("\"operation\":\"replace\""), true)
+            @Expect(skillOperation.contains("\"expectedOldHash\":\"${skillBase.hash}\""), true)
+
+            let wrongConceptGenerator = S2CountingGenerator()
+            let wrongConceptExecutor = S2CountingFixtureExecutor()
+            var wrongConceptDiagnostic = ""
+            try { _ = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                ruleClassification, ruleClassification, "blocked replace", wrongConceptGenerator,
+                s2FullFixtures("blocked-wrong-concept"), s2FullFixtures("unused-wrong-concept"),
+                wrongConceptExecutor, unusedKnowledge,
+                ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()), closure, base,
+                "trb-wrong-concept", ruleBase.assetId, "drift-concept", "unused-skill",
+                "replace", ruleBase.hash, "add", "", root, "${root}/exports")) }
+            catch (e: Exception) { wrongConceptDiagnostic = e.message }
+            @Expect(wrongConceptDiagnostic, "candidate_replace_baseline_invalid")
+            @Expect(wrongConceptGenerator.calls, Int64(0))
+            @Expect(wrongConceptExecutor.calls, Int64(0))
+            @Expect(exists(Path("${root}/exports/trb-wrong-concept")), false)
+
+            let staleHashGenerator = S2CountingGenerator()
+            let staleHashExecutor = S2CountingFixtureExecutor()
+            var staleHashDiagnostic = ""
+            try { _ = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                ruleClassification, ruleClassification, "blocked replace", staleHashGenerator,
+                s2FullFixtures("blocked-stale-hash"), s2FullFixtures("unused-stale-hash"),
+                staleHashExecutor, unusedKnowledge,
+                ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()), closure, base,
+                "trb-stale-hash", ruleBase.assetId, ruleBase.conceptId, "unused-skill",
+                "replace", "sha256:${String(Array<Rune>(64, repeat: r'f'))}",
+                "add", "", root, "${root}/exports")) }
+            catch (e: Exception) { staleHashDiagnostic = e.message }
+            @Expect(staleHashDiagnostic, "candidate_replace_hash_mismatch")
+            @Expect(staleHashGenerator.calls, Int64(0))
+            @Expect(staleHashExecutor.calls, Int64(0))
+            @Expect(exists(Path("${root}/exports/trb-stale-hash")), false)
+
+            let deletedBodyExecutor = S2CountingFixtureExecutor()
+            var deletedBodyDiagnostic = ""
+            try { _ = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                ruleClassification, ruleClassification, "blocked replace", S2Generator(),
+                s2FullFixtures("blocked-deleted-body"), s2FullFixtures("unused-deleted-body"),
+                deletedBodyExecutor, unusedKnowledge,
+                ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()), closure, base,
+                "trb-deleted-body", ruleBase.assetId, ruleBase.conceptId, "unused-skill",
+                "replace", ruleBase.hash, "add", "", root, "${root}/exports")) }
+            catch (e: Exception) { deletedBodyDiagnostic = e.message }
+            @Expect(deletedBodyDiagnostic, "candidate_replace_preservation_invalid")
+            @Expect(deletedBodyExecutor.calls, Int64(0))
+            @Expect(exists(Path("${root}/exports/trb-deleted-body")), false)
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 
@@ -783,6 +929,7 @@ public class TeacherFailureAssetOrchestratorTest {
             // TRB-UT: generation baselines come from already canonical JSON rows, never
             // by reparsing the rendered AGENTS.md or SKILL.md projections.
             @Expect(base.rulesAssets[0].title, "Existing rule")
+            @Expect(base.rulesAssets[0].conceptId, "existing-rule-concept")
             @Expect(base.rulesAssets[0].baselineContent, "Keep existing rule context.")
             @Expect(base.rulesAssets[0].trigger, "review")
             @Expect(base.rulesAssets[0].scope, "global")
@@ -1714,7 +1861,7 @@ public class TeacherFailureAssetOrchestratorTest {
             let replaced = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
                 classification, classification, "base-aware budget", replaceGenerator, fixtures, fixtures,
                 replaceExecutor, unusedKnowledge, ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()),
-                closure, base, "budget-replace-ok", "base-a", "replacement-concept",
+                closure, base, "budget-replace-ok", "base-a", "base-a-concept",
                 "unused-skill", "replace", baseAHash, "add", "",
                 root, "${root}/exports"))
             match (replaced.candidateSetV2) {

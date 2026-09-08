@@ -125,6 +125,7 @@ private func teacherBaseRules(raw: String): (String, Int64, Array<TeacherContext
             ids.add(id); identities.add(TeacherContextBaseAssetIdentity(id, canonicalHash,
                 content: content, priority: teacherBaseInt(row, "priority"),
                 title: teacherBaseString(row, "title"),
+                conceptId: teacherBaseString(row, "conceptId"),
                 baselineContent: teacherBaseString(row, "body"),
                 trigger: teacherBaseString(row, "trigger"),
                 scope: teacherBaseString(row, "scope")))

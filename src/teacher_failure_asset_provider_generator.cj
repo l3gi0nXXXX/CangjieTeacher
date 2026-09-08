@@ -134,8 +134,7 @@ private func failureGeneratorSealResponse(raw: String,
         let sealed = TeacherFailureAssetGenerationResponse(lane, title, content, trigger, scope,
             priority, "sha256:${teacherStableHash(evidence)}")
         let canonical = renderTeacherFailureAssetGenerationResponse(sealed)
-        _ = parseTeacherFailureAssetGenerationResponse(canonical)
-        validateTeacherFailureAssetReplacement(request, sealed)
+        _ = parseTeacherFailureAssetGenerationResponseForRequest(canonical, request)
         canonical
     } catch (e: IllegalArgumentException) { throw e }
     catch (_: Exception) { throw IllegalArgumentException("malformed_json") }

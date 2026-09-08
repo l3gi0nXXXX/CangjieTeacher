@@ -9,16 +9,18 @@ public class TeacherContextBaseAssetIdentity {
     public let content: String
     public let priority: Int64
     public let title: String
+    public let conceptId: String
     public let version: String
     public let baselineContent: String
     public let trigger: String
     public let scope: String
     public let applicability: String
     public init(assetId: String, hash: String, content!: String = "", priority!: Int64 = 0,
-        title!: String = "", version!: String = "", baselineContent!: String = "", trigger!: String = "",
+        title!: String = "", conceptId!: String = "", version!: String = "", baselineContent!: String = "", trigger!: String = "",
         scope!: String = "", applicability!: String = "") {
         this.assetId = assetId; this.hash = hash; this.content = content; this.priority = priority
-        this.title = title; this.version = version; this.baselineContent = baselineContent; this.trigger = trigger
+        this.title = title; this.conceptId = conceptId; this.version = version
+        this.baselineContent = baselineContent; this.trigger = trigger
         this.scope = scope; this.applicability = applicability
     }
 }

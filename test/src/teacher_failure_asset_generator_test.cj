@@ -44,6 +44,21 @@ class S2DuplicateGenerator <: TeacherFailureAssetGenerator {
     }
 }
 
+private func trbEscape(value: String): String {
+    value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+        .replace("\r", "\\r").replace("\t", "\\t")
+}
+
+private func trbResponse(lane: String, title: String, content: String, trigger: String,
+    scope: String, priority: Int64): TeacherFailureAssetGenerationResponse {
+    let evidence = "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\"," +
+        "\"lane\":\"${lane}\",\"title\":\"${trbEscape(title)}\",\"content\":\"${trbEscape(content)}\"," +
+        "\"trigger\":\"${trbEscape(trigger)}\",\"scope\":\"${trbEscape(scope)}\"," +
+        "\"priority\":${priority}}"
+    TeacherFailureAssetGenerationResponse(lane, title, content, trigger, scope, priority,
+        "sha256:${teacherStableHash(evidence)}")
+}
+
 @Test
 public class TeacherFailureAssetGeneratorTest {
     // TRB-UT/TRB-POS/TRB-NEG: replace requests bind typed base fields and reject drift.
@@ -51,7 +66,8 @@ public class TeacherFailureAssetGeneratorTest {
         let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'c'))}"
         let ruleBase = buildTeacherFailureAssetReplaceBaseline("rules", "existing-rule", oldHash,
             [TeacherContextBaseAssetIdentity("existing-rule", oldHash, content: "rendered",
-                priority: 91, title: "稳定标题🙂", baselineContent: "历史规则正文 中文",
+                priority: 91, title: "稳定标题🙂", conceptId: "stable-concept",
+                baselineContent: "历史规则正文 中文",
                 trigger: "原触发条件", scope: "原作用域")])
         let request = TeacherFailureAssetGenerationRequest(String(Array<Rune>(64, repeat: r'a')),
             String(Array<Rune>(64, repeat: r'b')), "rules", "新增语义缺口🙂",
@@ -120,6 +136,16 @@ public class TeacherFailureAssetGeneratorTest {
             "\"failureEvidenceHash\":\"${nonHex}\",\"classificationEvidenceHash\":\"${nonHex}\"," +
             "\"lane\":\"rules\",\"gapDescription\":\"Unicode边界🙂 reusable gap\"}"
         @Expect(renderTeacherFailureAssetGenerationRequest(add), expected)
+        let add8192 = renderTeacherFailureAssetGenerationResponse(trbResponse("rules", "title",
+            String(Array<Rune>(8192, repeat: r'x')), "trigger", "scope", 1))
+        @Expect(parseTeacherFailureAssetGenerationResponse(add8192).content.toArray().size,
+            Int64(8192))
+        let add8193 = renderTeacherFailureAssetGenerationResponse(trbResponse("rules", "title",
+            String(Array<Rune>(8193, repeat: r'x')), "trigger", "scope", 1))
+        var addResponseBoundary = ""
+        try { _ = parseTeacherFailureAssetGenerationResponse(add8193) }
+        catch (e: Exception) { addResponseBoundary = e.message }
+        @Expect(addResponseBoundary, "candidate_generation_invalid")
 
         let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'e'))}"
         let base = buildTeacherFailureAssetReplaceBaseline("skill", "utf8-skill", oldHash,
@@ -135,6 +161,15 @@ public class TeacherFailureAssetGeneratorTest {
         @Expect(rendered.toArray().size <= 32768, true)
         @Expect(parseTeacherFailureAssetGenerationRequest(rendered).gapDescription.toArray().size,
             Int64(8192))
+        let extendedResponse = renderTeacherFailureAssetGenerationResponse(trbResponse("skill",
+            base.title, base.content + "\n\n追加步骤🙂", "proposal trigger",
+            base.applicability, 2))
+        @Expect(parseTeacherFailureAssetGenerationResponseForRequest(extendedResponse, request)
+            .content.toArray().size > 8192, true)
+        var genericExtended = ""
+        try { _ = parseTeacherFailureAssetGenerationResponse(extendedResponse) }
+        catch (e: Exception) { genericExtended = e.message }
+        @Expect(genericExtended, "candidate_generation_invalid")
         var longGap = ""
         try { _ = renderTeacherFailureAssetGenerationRequest(TeacherFailureAssetGenerationRequest(
             request.failureEvidenceHash, request.classificationEvidenceHash, "skill", gap + "x",
@@ -145,6 +180,7 @@ public class TeacherFailureAssetGeneratorTest {
         let oversized = buildTeacherFailureAssetReplaceBaseline("rules", "wide-rule", oldHash,
             [TeacherContextBaseAssetIdentity("wide-rule", oldHash, priority: 1,
                 title: String(Array<Rune>(8192, repeat: r't')),
+                conceptId: "wide-concept",
                 baselineContent: String(Array<Rune>(8192, repeat: r'c')),
                 trigger: String(Array<Rune>(8192, repeat: r'g')),
                 scope: String(Array<Rune>(8192, repeat: r's')))])

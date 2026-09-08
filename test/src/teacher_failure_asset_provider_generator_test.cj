@@ -205,7 +205,8 @@ private func failureGeneratorReplaceFixture(name: String): FailureGeneratorFixtu
     let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'c'))}"
     let baseline = buildTeacherFailureAssetReplaceBaseline("rules", "existing-rule", oldHash,
         [TeacherContextBaseAssetIdentity("existing-rule", oldHash, priority: 77,
-            title: "固定标题🙂", baselineContent: "完整历史条款 中文",
+            title: "固定标题🙂", conceptId: "fixed-concept",
+            baselineContent: "完整历史条款 中文",
             trigger: "固定触发", scope: "固定范围")])
     let request = TeacherFailureAssetGenerationRequest(String(Array<Rune>(64, repeat: r'a')),
         String(Array<Rune>(64, repeat: r'b')), "rules", "追加可复用约束",
