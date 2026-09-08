@@ -373,6 +373,8 @@ private func teacherStudentPrompt(fixture: TeacherAssetFixture,
     "Use only the supplied candidate context to complete this independent non-HumanEval fixture. " +
         "Do not use tools, settings, hidden tests, reference solutions, or user configuration. " +
         "Return exactly one JSON object with only the string field solution_cj. " +
+        "Emit compact raw JSON only: the first byte must be { and the last byte must be }; " +
+        "do not use Markdown, code fences, or surrounding whitespace. " +
         "Set solution_cj to only the exact evidence token requested by input; do not add explanations, " +
         "punctuation, prefixes, or suffixes. Request: " +
         "{\"schemaVersion\":\"teacher-student-non-humaneval-request-v1\"," +

@@ -233,6 +233,8 @@ public class TeacherFailureAssetTestExecutorTest {
             @Expect(runner.request.contains("expectedEvidence"), false)
             @Expect(runner.request.contains(
                 "Return exactly one JSON object with only the string field solution_cj"), true)
+            @Expect(runner.request.contains("Emit compact raw JSON only"), true)
+            @Expect(runner.request.contains("do not use Markdown, code fences"), true)
             @Expect(runner.request.contains("Set solution_cj to only the exact evidence token"), true)
             @Expect(runner.request.contains("actualEvidence"), false)
             @Expect(runner.request.contains("only the exact evidence token requested by input"), true)
