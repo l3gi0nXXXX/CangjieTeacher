@@ -403,8 +403,8 @@ public class TeacherFailureAssetTestExecutorTest {
             @Expect(verboseResult.size, Int64(1))
             @Expect(verboseResult[0].actualEvidence, "positive_passed")
 
-            // SVTB-UT/POS/HIST: the observed 1,697,297-byte Claude stream remains
-            // bounded and is parsed through the unchanged terminal/model contract.
+            // SVTB-UT/POS/HIST: the previously observed 1,697,297-byte Claude stream
+            // remains bounded and is parsed through the unchanged terminal/model contract.
             Directory.create(Path("${root}/workspace-observed-response"), recursive: true)
             let observedRunner = R6StudentVerifierRunner(); observedRunner.streamArray = true
             observedRunner.streamPaddingSize = 1697297
@@ -416,17 +416,13 @@ public class TeacherFailureAssetTestExecutorTest {
             @Expect(observedResult.size, Int64(1))
             @Expect(observedResult[0].actualEvidence, "positive_passed")
 
-            Directory.create(Path("${root}/workspace-over-response-limit"), recursive: true)
-            let overBudgetRunner = R6StudentVerifierRunner(); overBudgetRunner.streamArray = true
-            overBudgetRunner.streamPaddingSize = 2097153
-            let overBudgetExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
-                "${canonical}/workspace-over-response-limit", "${canonical}/completion-control.json",
-                identity, executor: overBudgetRunner)
-            var overBudget = ""
-            try { _ = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], overBudgetExecutor,
-                buildTeacherAssetValidationTarget("rules", "over-budget", "none", identity)) }
-            catch (e: Exception) { overBudget = e.message }
-            @Expect(overBudget, "candidate_test_evidence_invalid")
+            // SVTB-UT/BND/POS/NEG: the real GLM-5.2 65,536-token telemetry stream fits
+            // the bounded audit envelope; the first byte beyond 16 MiB remains rejected
+            // without allocating an over-limit response in the 64 MiB test process.
+            @Expect(teacherStudentValidationResponseWithinBudget(13073134), true)
+            @Expect(teacherStudentValidationResponseWithinBudget(16777216), true)
+            @Expect(teacherStudentValidationResponseWithinBudget(16777217), false)
+            @Expect(teacherStudentValidationResponseWithinBudget(-1), false)
 
             Directory.create(Path("${root}/workspace-invalid-nested"), recursive: true)
             let nestedRunner = R6StudentVerifierRunner(); nestedRunner.invalidNestedEvidence = true

@@ -11,7 +11,14 @@ import std.core.StringBuilder
 import stdx.crypto.digest.SHA256
 import stdx.encoding.json.*
 
-private let STUDENT_VALIDATION_RESPONSE_MAX_BYTES: Int64 = 2097152
+// GLM-5.2 can emit one bounded thinking-token telemetry frame per output token even
+// when thinking content is disabled. Keep the complete audit stream, while bounding
+// it consistently with the configured 65,536-token completion budget.
+private let STUDENT_VALIDATION_RESPONSE_MAX_BYTES: Int64 = 16777216
+
+public func teacherStudentValidationResponseWithinBudget(byteCount: Int64): Bool {
+    byteCount >= 0 && byteCount <= STUDENT_VALIDATION_RESPONSE_MAX_BYTES
+}
 
 public class TeacherValidationIdentity {
     public let provider: String
@@ -801,7 +808,7 @@ public class StudentCompletionNonHumanEvalExecutor <: TeacherAssetFixtureExecuto
             else if (exists(Path(transcriptPath))) { teacherReadUtf8File(transcriptPath).trimAscii() }
             else { "" }
         if (raw == "invalid_response_encoding") { throw IllegalArgumentException("invalid_response_encoding") }
-        if (raw.toArray().size > STUDENT_VALIDATION_RESPONSE_MAX_BYTES) {
+        if (!teacherStudentValidationResponseWithinBudget(raw.toArray().size)) {
             throw IllegalArgumentException("candidate_test_evidence_invalid")
         }
         try {
