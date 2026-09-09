@@ -50,10 +50,12 @@ public class TeacherFailureAssetProviderGeneratorTest {
     // TRB-POS/TRB-NEG/TRB-HIST: replace prompt carries a typed baseline and the adapter
     // rejects provider title/content drift; the existing add prompt remains unchanged.
     @TestCase public func trbProviderReplacePromptAndPreservationGate(): Unit {
-        for ((mode, ok, diagnostic) in [("replace_ok", true, "ok"),
-            ("replace_title", false, "candidate_replace_preservation_invalid"),
-            ("replace_delete", false, "candidate_replace_preservation_invalid")]) {
-            let fixture = failureGeneratorReplaceFixture(mode)
+        for ((mode, lane, ok, diagnostic) in [("replace_ok", "rules", true, "ok"),
+            ("replace_title", "rules", false, "candidate_replace_preservation_invalid"),
+            ("replace_delete", "rules", false, "candidate_replace_preservation_invalid"),
+            ("replace_skill_ok", "skill", true, "ok"),
+            ("replace_skill_empty_trigger", "skill", false, "candidate_generation_invalid")]) {
+            let fixture = failureGeneratorReplaceFixture(mode, lane: lane)
             try {
                 let fake = FailureGeneratorFakeExecutor(mode: mode)
                 let result = executeTeacherFailureAssetProviderGenerator(fixture.args,
@@ -62,6 +64,15 @@ public class TeacherFailureAssetProviderGeneratorTest {
                 let prompt = fake.specs[0].args[fake.specs[0].args.size - 1]
                 @Expect(prompt.contains("complete baseline content byte-for-byte"), true)
                 @Expect(prompt.contains("teacher-failure-asset-replace-baseline-v1"), true)
+                if (lane == "skill") {
+                    @Expect(prompt.contains("trigger to a non-empty reusable trigger condition"), true)
+                    @Expect(prompt.contains("priority to an integer from 0 through 1000"), true)
+                }
+                let schema = teacherReadUtf8File(Path(fixture.root).join(
+                    "provider-response.schema.json").toString())
+                for (field in ["title", "content", "trigger", "scope"]) {
+                    @Expect(schema.contains("\"${field}\":{\"type\":\"string\",\"minLength\":1}"), true)
+                }
                 @Expect(exists(Path(fixture.output)), ok)
             } finally { failureGeneratorRemove(fixture.root) }
         }
@@ -200,16 +211,22 @@ private func failureGeneratorFixture(name: String, lane: String,
     FailureGeneratorFixture(root, request, output, ["--request", request, "--output", output])
 }
 
-private func failureGeneratorReplaceFixture(name: String): FailureGeneratorFixture {
-    let fixture = failureGeneratorFixture(name, "rules")
+private func failureGeneratorReplaceFixture(name: String,
+    lane!: String = "rules"): FailureGeneratorFixture {
+    let fixture = failureGeneratorFixture(name, lane)
     let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'c'))}"
-    let baseline = buildTeacherFailureAssetReplaceBaseline("rules", "existing-rule", oldHash,
-        [TeacherContextBaseAssetIdentity("existing-rule", oldHash, priority: 77,
-            title: "固定标题🙂", conceptId: "fixed-concept",
-            baselineContent: "完整历史条款 中文",
-            trigger: "固定触发", scope: "固定范围")])
+    let assetId = if (lane == "rules") { "existing-rule" } else { "existing-skill" }
+    let identities = if (lane == "rules") {
+        [TeacherContextBaseAssetIdentity(assetId, oldHash, priority: 77,
+            title: "固定标题🙂", conceptId: "fixed-concept", baselineContent: "完整历史条款 中文",
+            trigger: "固定触发", scope: "固定范围")]
+    } else {
+        [TeacherContextBaseAssetIdentity(assetId, oldHash, title: "固定技能🙂", version: "1.0.0",
+            baselineContent: "完整历史步骤 中文", applicability: "仓颉通用问题")]
+    }
+    let baseline = buildTeacherFailureAssetReplaceBaseline(lane, assetId, oldHash, identities)
     let request = TeacherFailureAssetGenerationRequest(String(Array<Rune>(64, repeat: r'a')),
-        String(Array<Rune>(64, repeat: r'b')), "rules", "追加可复用约束",
+        String(Array<Rune>(64, repeat: r'b')), lane, "追加可复用约束",
         operation: "replace", baseline: Some<TeacherFailureAssetReplaceBaseline>(baseline))
     File.writeTo(Path(fixture.request),
         (renderTeacherFailureAssetGenerationRequest(request) + "\n").toArray())
@@ -240,12 +257,17 @@ private func failureGeneratorReplaceTestResponse(request: TeacherFailureAssetGen
     let title = if (mode == "replace_title") { "漂移标题" } else { baseline.title }
     let content = if (mode == "replace_delete") { "删除历史后的新内容" }
         else { baseline.content + "\n\n追加的新约束。" }
+    let trigger = if (mode == "replace_skill_empty_trigger") { "" }
+        else if (request.lane == "skill") { "遇到可复用的仓颉实现缺口时" }
+        else { baseline.trigger }
+    let scope = if (request.lane == "skill") { baseline.applicability } else { baseline.scope }
+    let priority = if (request.lane == "skill") { Int64(100) } else { baseline.priority }
     "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\"," +
         "\"lane\":\"${request.lane}\",\"title\":\"${failureGeneratorTestEscape(title)}\"," +
         "\"content\":\"${failureGeneratorTestEscape(content)}\"," +
-        "\"trigger\":\"${failureGeneratorTestEscape(baseline.trigger)}\"," +
-        "\"scope\":\"${failureGeneratorTestEscape(baseline.scope)}\"," +
-        "\"priority\":${baseline.priority}}"
+        "\"trigger\":\"${failureGeneratorTestEscape(trigger)}\"," +
+        "\"scope\":\"${failureGeneratorTestEscape(scope)}\"," +
+        "\"priority\":${priority}}"
 }
 
 private func failureGeneratorTestEscape(value: String): String {

@@ -150,7 +150,8 @@ private func failureGeneratorPrompt(raw: String, request: TeacherFailureAssetGen
     let laneContract = if (request.lane == "rules") {
         "Keep title, trigger, scope, and priority exactly equal to the trusted baseline. "
     } else {
-        "Keep title exactly equal to the trusted baseline and set scope exactly to baseline applicability. "
+        "Keep title exactly equal to the trusted baseline and set scope exactly to baseline applicability. " +
+        "Set trigger to a non-empty reusable trigger condition and priority to an integer from 0 through 1000. "
     }
     common + "This is a replace operation. ${laneContract}" +
         "Keep the complete baseline content byte-for-byte as the response content prefix, then append two newlines " +
@@ -159,7 +160,7 @@ private func failureGeneratorPrompt(raw: String, request: TeacherFailureAssetGen
 }
 
 private func failureGeneratorOutputSchema(): String {
-    "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schemaVersion\",\"lane\",\"title\",\"content\",\"trigger\",\"scope\",\"priority\"],\"properties\":{\"schemaVersion\":{\"type\":\"string\",\"const\":\"teacher-failure-asset-generation-response-v1\"},\"lane\":{\"type\":\"string\",\"enum\":[\"knowledge\",\"skill\",\"rules\"]},\"title\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"trigger\":{\"type\":\"string\"},\"scope\":{\"type\":\"string\"},\"priority\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":1000}}}"
+    "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schemaVersion\",\"lane\",\"title\",\"content\",\"trigger\",\"scope\",\"priority\"],\"properties\":{\"schemaVersion\":{\"type\":\"string\",\"const\":\"teacher-failure-asset-generation-response-v1\"},\"lane\":{\"type\":\"string\",\"enum\":[\"knowledge\",\"skill\",\"rules\"]},\"title\":{\"type\":\"string\",\"minLength\":1},\"content\":{\"type\":\"string\",\"minLength\":1},\"trigger\":{\"type\":\"string\",\"minLength\":1},\"scope\":{\"type\":\"string\",\"minLength\":1},\"priority\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":1000}}}"
 }
 
 private func failureGeneratorForbidden(value: String): Bool {
