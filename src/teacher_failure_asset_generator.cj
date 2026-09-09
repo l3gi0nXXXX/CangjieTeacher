@@ -130,20 +130,29 @@ private func teacherGenerationSafe(value: String): Bool {
     if (value.isEmpty() || value.toArray().size > 8192) { return false }
     let lower = value.toAsciiLower()
     for (marker in ["cj-humaneval-", "caseid", "hidden_test", "expectedoutput", "solution_cj",
-        "reference solution", "/users/", "/home/", "/private/", "authorization", "token=", "password="]) {
+        "reference solution", "/users/", "/home/", "/private/", "token=", "password="]) {
         if (lower.contains(marker)) { return false }
     }
-    true
+    !teacherGenerationCredentialShaped(lower)
 }
 
 private func teacherGenerationAssetTextSafe(value: String): Bool {
     if (value.isEmpty() || value.toArray().size > 24576) { return false }
     let lower = value.toAsciiLower()
     for (marker in ["cj-humaneval-", "caseid", "hidden_test", "expectedoutput", "solution_cj",
-        "reference solution", "/users/", "/home/", "/private/", "authorization", "token=", "password="]) {
+        "reference solution", "/users/", "/home/", "/private/", "token=", "password="]) {
         if (lower.contains(marker)) { return false }
     }
-    true
+    !teacherGenerationCredentialShaped(lower)
+}
+
+private func teacherGenerationCredentialShaped(lower: String): Bool {
+    let compact = lower.replace(" ", "").replace("\t", "").replace("\r", "").replace("\n", "")
+    for (marker in ["authorization:", "authorization=", "\"authorization\":",
+        "\\\"authorization\\\":"]) {
+        if (compact.contains(marker)) { return true }
+    }
+    lower.contains("bearer ") || lower.contains("bearer\t") || lower.contains("bearer\\t")
 }
 
 private func teacherGenerationHash(value: String): Bool {

@@ -47,6 +47,29 @@ private class FailureGeneratorFakeExecutor <: TeacherCommandExecutor {
 
 @Test
 public class TeacherFailureAssetProviderGeneratorTest {
+    // R10-POS/NEG: provider screening matches the canonical response parser's credential shapes.
+    @TestCase public func r10AuthorizationLanguageKeepsCredentialShapesBlocked(): Unit {
+        for ((mode, ok, diagnostic) in [("replace_r10_prose", true, "ok"),
+            ("replace_r10_authorization_header", false, "forbidden_data"),
+            ("replace_r10_authorization_json", false, "forbidden_data"),
+            ("replace_r10_authorization_assignment", false, "forbidden_data"),
+            ("replace_r10_bearer", false, "forbidden_data"),
+            ("replace_r10_header_whitespace", false, "forbidden_data"),
+            ("replace_r10_json_whitespace", false, "forbidden_data"),
+            ("replace_r10_assignment_whitespace", false, "forbidden_data"),
+            ("replace_r10_bearer_tab", false, "forbidden_data")]) {
+            let fixture = failureGeneratorReplaceFixture(mode, lane: "skill")
+            try {
+                let result = executeTeacherFailureAssetProviderGenerator(fixture.args,
+                    executor: FailureGeneratorFakeExecutor(mode: mode),
+                    codexExecutable: "/fake/codex", timeoutMillis: 1000)
+                @Expect(result.ok, ok)
+                @Expect(result.diagnostic, diagnostic)
+                @Expect(exists(Path(fixture.output)), ok)
+            } finally { failureGeneratorRemove(fixture.root) }
+        }
+    }
+
     // TRB-POS/TRB-NEG/TRB-HIST: replace prompt carries a typed baseline and the adapter
     // rejects provider title/content drift; the existing add prompt remains unchanged.
     @TestCase public func trbProviderReplacePromptAndPreservationGate(): Unit {
@@ -241,11 +264,14 @@ private func failureGeneratorTestRequestLane(prompt: String): String {
 }
 
 private func failureGeneratorTestResponse(lane: String): String {
+    failureGeneratorTestResponseWithContent(lane, "General 中文🙂 ${lane} guidance")
+}
+
+private func failureGeneratorTestResponseWithContent(lane: String, content: String): String {
     let title = "Reusable ${lane} guidance"
-    let content = "General 中文🙂 ${lane} guidance"
     let trigger = "When the reusable gap is observed"
     let scope = "Cangjie engineering"
-    "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\",\"lane\":\"${lane}\",\"title\":\"${title}\",\"content\":\"${content}\",\"trigger\":\"${trigger}\",\"scope\":\"${scope}\",\"priority\":100}"
+    "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\",\"lane\":\"${lane}\",\"title\":\"${title}\",\"content\":\"${failureGeneratorTestEscape(content)}\",\"trigger\":\"${trigger}\",\"scope\":\"${scope}\",\"priority\":100}"
 }
 
 private func failureGeneratorReplaceTestResponse(request: TeacherFailureAssetGenerationRequest,
@@ -255,8 +281,20 @@ private func failureGeneratorReplaceTestResponse(request: TeacherFailureAssetGen
         case None => throw IllegalArgumentException("test_fixture_invalid")
     }
     let title = if (mode == "replace_title") { "漂移标题" } else { baseline.title }
+    let appended = match (mode) {
+        case "replace_r10_prose" => "candidate quality alone is never a return authorization."
+        case "replace_r10_authorization_header" => "Authorization: Bearer redacted"
+        case "replace_r10_authorization_json" => "{\"authorization\":\"redacted\"}"
+        case "replace_r10_authorization_assignment" => "authorization=redacted"
+        case "replace_r10_bearer" => "Bearer redacted-token"
+        case "replace_r10_header_whitespace" => "Authorization : Bearer redacted"
+        case "replace_r10_json_whitespace" => "{\"authorization\" : \"redacted\"}"
+        case "replace_r10_assignment_whitespace" => "authorization = redacted"
+        case "replace_r10_bearer_tab" => "Bearer\tredacted-token"
+        case _ => "追加的新约束。"
+    }
     let content = if (mode == "replace_delete") { "删除历史后的新内容" }
-        else { baseline.content + "\n\n追加的新约束。" }
+        else { baseline.content + "\n\n" + appended }
     let trigger = if (mode == "replace_skill_empty_trigger") { "" }
         else if (request.lane == "skill") { "遇到可复用的仓颉实现缺口时" }
         else { baseline.trigger }

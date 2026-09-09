@@ -167,10 +167,15 @@ private func failureGeneratorForbidden(value: String): Bool {
     let lower = value.toAsciiLower()
     for (marker in ["cj-humaneval-", "caseid", "case_id", "canonical_solution", "reference solution",
         "solution_cj", "hidden_test", "hidden-test", "expectedoutput", "/users/", "/home/", "/private/",
-        "authorization", "api_key", "token=", "password", "secret="]) {
+        "api_key", "token=", "password", "secret="]) {
         if (lower.contains(marker)) { return true }
     }
-    false
+    let compact = lower.replace(" ", "").replace("\t", "").replace("\r", "").replace("\n", "")
+    for (marker in ["authorization:", "authorization=", "\"authorization\":",
+        "\\\"authorization\\\":"]) {
+        if (compact.contains(marker)) { return true }
+    }
+    lower.contains("bearer ") || lower.contains("bearer\t") || lower.contains("bearer\\t")
 }
 
 private func failureGeneratorBareHash(value: String): Bool {

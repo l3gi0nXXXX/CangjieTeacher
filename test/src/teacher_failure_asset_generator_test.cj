@@ -61,6 +61,37 @@ private func trbResponse(lane: String, title: String, content: String, trigger: 
 
 @Test
 public class TeacherFailureAssetGeneratorTest {
+    // R10-POS/NEG: prose may discuss authorization, but credential-shaped forms remain blocked.
+    @TestCase public func r10AuthorizationLanguageKeepsCredentialShapesBlocked(): Unit {
+        let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'e'))}"
+        let baseline = buildTeacherFailureAssetReplaceBaseline("skill", "r10-skill", oldHash,
+            [TeacherContextBaseAssetIdentity("r10-skill", oldHash, title: "Reusable guidance",
+                version: "1.0.0", baselineContent: "Preserve validated behavior.",
+                applicability: "Cangjie engineering")])
+        let request = TeacherFailureAssetGenerationRequest(String(Array<Rune>(64, repeat: r'a')),
+            String(Array<Rune>(64, repeat: r'b')), "skill", "Clarify return conditions",
+            operation: "replace", baseline: Some<TeacherFailureAssetReplaceBaseline>(baseline))
+        let prefix = baseline.content + "\n\n"
+        let prose = "candidate quality alone is never a return authorization."
+        let rendered = renderTeacherFailureAssetGenerationResponse(
+            trbResponse("skill", baseline.title, prefix + prose, "When reviewing a candidate",
+                baseline.applicability, 10))
+        @Expect(parseTeacherFailureAssetGenerationResponseForRequest(rendered, request).content,
+            prefix + prose)
+
+        for (credential in ["Authorization: Bearer redacted", "{\"authorization\":\"redacted\"}",
+            "authorization=redacted", "Bearer redacted-token", "Authorization : Bearer redacted",
+            "{\"authorization\" : \"redacted\"}", "authorization = redacted",
+            "Bearer\tredacted-token"]) {
+            var diagnostic = ""
+            try { _ = parseTeacherFailureAssetGenerationResponseForRequest(
+                renderTeacherFailureAssetGenerationResponse(trbResponse("skill", baseline.title,
+                    prefix + credential, "When reviewing a candidate", baseline.applicability, 10)), request) }
+            catch (e: Exception) { diagnostic = e.message }
+            @Expect(diagnostic, "candidate_generation_invalid")
+        }
+    }
+
     // TRB-UT/TRB-POS/TRB-NEG: replace requests bind typed base fields and reject drift.
     @TestCase public func trbTypedReplaceBaselineIsCanonicalAndPreserved(): Unit {
         let oldHash = "sha256:${String(Array<Rune>(64, repeat: r'c'))}"
