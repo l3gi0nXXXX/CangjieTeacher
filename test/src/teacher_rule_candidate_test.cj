@@ -17,6 +17,31 @@ public func s2RuleCandidate(): TeacherRuleCandidate {
 
 @Test
 public class TeacherRuleCandidateTest {
+    @TestCase public func ruleBodyBudgetExceedsLegacyLimitButRemainsBounded(): Unit {
+        let classification = reconcileTeacherFailureAssetClassifications(
+            s2InternalClassification("rules_gap", false, false, true, "missing_global_invariant"),
+            s2InternalClassification("rules_gap", false, false, true, "missing_global_invariant"))
+        let tests = TeacherRuleTestBundle(
+            executeTeacherAssetFixtureBundle(s2Fixtures(), FakeTeacherAssetFixtureExecutor()))
+        var expanded = ""
+        for (_ in 0..4097) { expanded += "a" }
+        expanded += "中文🙂"
+        let accepted = buildTeacherRuleCandidate(classification, "expanded-rule", "expanded-body",
+            "Expanded body", expanded, "Generic trigger", "Generic scope", 1,
+            "completion_failure", classification.failureEvidenceHash, tests)
+        @Expect(accepted.body, expanded)
+
+        var oversized = ""
+        for (_ in 0..24577) { oversized += "a" }
+        var diagnostic = ""
+        try {
+            _ = buildTeacherRuleCandidate(classification, "oversized-rule", "oversized-body",
+                "Oversized body", oversized, "Generic trigger", "Generic scope", 1,
+                "completion_failure", classification.failureEvidenceHash, tests)
+        } catch (e: Exception) { diagnostic = e.message }
+        @Expect(diagnostic, "candidate_test_evidence_invalid")
+    }
+
     @TestCase public func ruleCandidateRendersDeterministically(): Unit {
         let candidate = s2RuleCandidate()
         let first = renderTeacherAgentsMarkdown([candidate])

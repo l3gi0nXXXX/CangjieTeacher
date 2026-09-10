@@ -40,8 +40,8 @@ private func teacherRuleSafeId(value: String): Bool {
     true
 }
 
-private func teacherRuleVisibleSafe(value: String): Bool {
-    if (value.isEmpty() || value.toArray().size > 4096) { return false }
+private func teacherRuleVisibleSafe(value: String, maxBytes!: Int64 = 4096): Bool {
+    if (value.isEmpty() || value.toArray().size > maxBytes) { return false }
     let lower = value.toAsciiLower()
     for (marker in ["cj-humaneval-", "caseid", "题号", "本题", "hidden_test", "expectedoutput",
         "solution_cj", "reference solution", "/users/", "/home/", "/private/", "authorization",
@@ -76,7 +76,7 @@ public func buildTeacherRuleCandidate(classification: TeacherFailureAssetClassif
         sourceEvidenceHash == "sha256:${classification.failureEvidenceHash}"
     if (!classification.rulesEligible || !sourceBinding ||
         !teacherRuleSafeId(ruleId) || !teacherRuleSafeId(conceptId) ||
-        !teacherRuleVisibleSafe(title) || !teacherRuleVisibleSafe(body) ||
+        !teacherRuleVisibleSafe(title) || !teacherRuleVisibleSafe(body, maxBytes: 24576) ||
         !teacherRuleVisibleSafe(trigger) || !teacherRuleVisibleSafe(scope) || priority < 0 || priority > 1000 ||
         !["independent_manifest", "completion_failure"].contains(sourceEvidenceKind) ||
         tests.executions.size < 4 || teacherRuleEvidenceHash(tests, "positive").isEmpty() ||
