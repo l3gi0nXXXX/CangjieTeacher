@@ -539,7 +539,7 @@ private func teacherStudentNativeStructuredResult(events: ArrayList<JsonObject>,
                 nativeCount += 1; nativeIndex = index
                 nativeId = teacherValidationString(entry, "id")
                 let assistantModel = teacherValidationString(message, "model")
-                if (assistantModel != model.toAsciiLower()) {
+                if (!teacherStudentAssistantModelMatches(assistantModel, model)) {
                     result.diagnostic = "student_validation_identity_mismatch"; return result
                 }
                 if (entry.getFields().size != 4) { return result }
@@ -619,7 +619,7 @@ private func teacherStudentTerminalTextSolution(events: ArrayList<JsonObject>,
     }
     if (toolEvents != 0) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
     if (initCount != 1 || observedModel != model || textCount != 1 ||
-        textModel != model.toAsciiLower()) {
+        !teacherStudentAssistantModelMatches(textModel, model)) {
         throw IllegalArgumentException("student_validation_identity_mismatch")
     }
     let payload = teacherValidationString(terminal, "result")
@@ -635,6 +635,11 @@ private func teacherStudentTerminalTextSolution(events: ArrayList<JsonObject>,
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
     solution
+}
+
+private func teacherStudentAssistantModelMatches(observed: String, expected: String): Bool {
+    let canonical = expected.toAsciiLower()
+    observed == canonical || (canonical == "glm-5.2" && observed == "openai/glm-5.2")
 }
 
 private func teacherStudentClaudeSolution(raw: String, model: String): String {

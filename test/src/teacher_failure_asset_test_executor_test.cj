@@ -52,6 +52,7 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
     public var streamPaddingSize: Int64 = 0
     public var thinkingTelemetryFrames: Int64 = 0
     public var trailingThinkingAfterTerminal = false
+    public var textAssistantModel = "glm-5.2"
     public var exitCode: Int64 = 0
     public func execute(spec: TeacherStudentRuntimeSpec): TeacherStudentRuntimeResult {
         calls += 1
@@ -68,7 +69,7 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
         } else { "{\"solution_cj\":\"positive_passed\"}" }
         let escapedStructured=structured.replace("\\","\\\\").replace("\"","\\\"")
         let textEvent="{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\","+
-            "\"model\":\"glm-5.2\",\"content\":[{\"type\":\"text\",\"text\":\"${escapedStructured}\"}]}}"
+            "\"model\":\"${textAssistantModel}\",\"content\":[{\"type\":\"text\",\"text\":\"${escapedStructured}\"}]}}"
         let envelope = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false," +
             "\"modelUsage\":{\"GLM-5.2\":{}},\"result\":\"${escapedStructured}\"}"
         let padding = String(Array<Rune>(streamPaddingSize, repeat: r'x'))
@@ -261,6 +262,15 @@ public class TeacherFailureAssetTestExecutorTest {
             @Expect(parseTeacherStudentValidationTranscript(results[0].transcript)
                 .validationIdentityHash, identity.identityHash)
 
+            Directory.create(Path("${root}/workspace-qualified-model"), recursive: true)
+            let qualifiedRunner = R6StudentVerifierRunner()
+            qualifiedRunner.textAssistantModel = "openai/glm-5.2"
+            let qualifiedExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                "${canonical}/workspace-qualified-model", "${canonical}/completion-control.json",
+                identity, executor: qualifiedRunner)
+            @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], qualifiedExecutor,
+                target)[0].passed, true)
+
             var expandedProjection = "# Student Rules\n\n中文🙂\n"
             while (expandedProjection.toArray().size <= 32768) { expandedProjection += "a" }
             let expandedTarget = buildTeacherAssetValidationTarget("rules", expandedProjection,
@@ -377,6 +387,23 @@ public class TeacherFailureAssetTestExecutorTest {
             catch (e: Exception) { controlDrift = e.message }
             @Expect(controlDrift, "student_validation_identity_mismatch")
             @Expect(controlRunner.calls, Int64(0))
+
+            _ = teacherAtomicWrite("${root}/completion-control.json", control)
+            for ((name, model) in [("wrong-provider", "other/glm-5.2"),
+                ("wrong-model", "openai/glm-5.1"), ("suffix", "openai/glm-5.2-extra"),
+                ("case", "OpenAI/GLM-5.2"), ("empty", "")]) {
+                Directory.create(Path("${root}/workspace-${name}"), recursive: true)
+                let rejectedRunner = R6StudentVerifierRunner()
+                rejectedRunner.textAssistantModel = model
+                let rejectedExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                    "${canonical}/workspace-${name}", "${canonical}/completion-control.json",
+                    identity, executor: rejectedRunner)
+                var rejected = ""
+                try { _ = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], rejectedExecutor,
+                    buildTeacherAssetValidationTarget("rules", "${name}-bound", "none", identity)) }
+                catch (e: Exception) { rejected = e.message }
+                @Expect(rejected, "student_validation_identity_mismatch")
+            }
 
             Directory.create(Path("${root}/workspace-nonzero"), recursive: true)
             let nonzeroRunner = R6StudentVerifierRunner(); nonzeroRunner.exitCode = 9
