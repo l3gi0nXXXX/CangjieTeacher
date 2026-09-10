@@ -289,7 +289,7 @@ public class TeacherAssetValidationTarget {
 public func buildTeacherAssetValidationTarget(lane: String, candidateVisibleProjection: String,
     baseCompositeHash: String, identity: TeacherValidationIdentity): TeacherAssetValidationTarget {
     if (!["rules", "skills"].contains(lane) || candidateVisibleProjection.isEmpty() ||
-        candidateVisibleProjection.toArray().size > 32768 ||
+        candidateVisibleProjection.toArray().size > 65536 ||
         !(baseCompositeHash == "none" || teacherValidationHash(baseCompositeHash))) {
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
@@ -373,7 +373,7 @@ private func teacherStudentEscape(value: String): String {
 
 private func teacherStudentPrompt(fixture: TeacherAssetFixture,
     target: TeacherAssetValidationTarget): String {
-    if (!teacherStudentProcessSafe(target.candidateVisibleProjection, 32768) ||
+    if (!teacherStudentProcessSafe(target.candidateVisibleProjection, 65536) ||
         !teacherStudentProcessSafe(fixture.content, 8192)) {
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }

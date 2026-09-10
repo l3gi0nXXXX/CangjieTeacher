@@ -261,6 +261,26 @@ public class TeacherFailureAssetTestExecutorTest {
             @Expect(parseTeacherStudentValidationTranscript(results[0].transcript)
                 .validationIdentityHash, identity.identityHash)
 
+            var expandedProjection = "# Student Rules\n\n中文🙂\n"
+            while (expandedProjection.toArray().size <= 32768) { expandedProjection += "a" }
+            let expandedTarget = buildTeacherAssetValidationTarget("rules", expandedProjection,
+                "none", identity)
+            Directory.create(Path("${root}/workspace-expanded"), recursive: true)
+            let expandedRunner = R6StudentVerifierRunner()
+            let expandedExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                "${canonical}/workspace-expanded", "${canonical}/completion-control.json",
+                identity, executor: expandedRunner)
+            @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], expandedExecutor,
+                expandedTarget)[0].passed, true)
+            @Expect(expandedRunner.candidateProjection.contains("中文🙂"), true)
+
+            var oversizedProjection = ""
+            while (oversizedProjection.toArray().size <= 65536) { oversizedProjection += "a" }
+            var oversizedDiagnostic = ""
+            try { _ = buildTeacherAssetValidationTarget("rules", oversizedProjection, "none", identity) }
+            catch (e: Exception) { oversizedDiagnostic = e.message }
+            @Expect(oversizedDiagnostic, "candidate_test_evidence_invalid")
+
             Directory.create(Path("${root}/workspace-nested"), recursive: true)
             let nestedRunner = R6StudentVerifierRunner(); nestedRunner.nestedEvidence = true
             let nestedExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
