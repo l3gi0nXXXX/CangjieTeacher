@@ -662,7 +662,7 @@ private func teacherV2DeriveLane(name: String, files: Array<TeacherArtifactFile>
         ids.add(parts[0])
         if (file.path.endsWith(visibleName)) { visible += file.content }
     }
-    if (ids.isEmpty() || ids.size > 16 || visible.isEmpty()) {
+    if (ids.isEmpty() || (name == "skills" && ids.size > 16) || visible.isEmpty()) {
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
     let expectedPaths = HashSet<String>()

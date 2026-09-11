@@ -14,6 +14,17 @@ private func rbmCandidate(id: String, body: String): TeacherRuleCandidate {
             s2Fixtures(), FakeTeacherAssetFixtureExecutor())))
 }
 
+private func rbmSeventeenCandidates(): Array<TeacherRuleCandidate> {
+    let values = ArrayList<TeacherRuleCandidate>()
+    for (i in 0..17) {
+        let body = if (i == 16) {
+            String(Array<Rune>(12000, repeat: r'x')) + " 中文🙂"
+        } else { "Body ${i}." }
+        values.add(rbmCandidate("rule-${i}", body))
+    }
+    values.toArray()
+}
+
 private func rbmExact8193(): Array<TeacherRuleCandidate> {
     let first = rbmCandidate("rule-a", String(Array<Rune>(3000, repeat: r'a')))
     let second = rbmCandidate("rule-b", String(Array<Rune>(3000, repeat: r'b')))
@@ -48,27 +59,48 @@ public class TeacherRulesBudgetPolicyTest {
         @Expect(renderTeacherAgentsMarkdown(rbmExact12557()), second)
     }
 
-    // RBM-T-B01: the independent maximum of 16 Rules remains unchanged.
-    @TestCase public func rulesCountStillStopsAtSixteen(): Unit {
-        let values = ArrayList<TeacherRuleCandidate>()
-        for (i in 0..16) { values.add(rbmCandidate("rule-${i}", "Body ${i}.")) }
-        @Expect(renderTeacherAgentsMarkdown(values.toArray()).contains("Title rule-15"), true)
-        values.add(rbmCandidate("rule-16", "Body 16."))
-        var diagnostic = ""
-        try { _ = renderTeacherAgentsMarkdown(values.toArray()) }
-        catch (e: Exception) { diagnostic = e.message }
-        @Expect(diagnostic, "candidate_generation_invalid")
+    // TRCU-UT-01/TRCU-BND-01: Rules have no fixed count or aggregate-byte cap.
+    @TestCase public func seventeenRulesRenderWithLongUtf8Content(): Unit {
+        let values = rbmSeventeenCandidates()
+        let first = renderTeacherAgentsMarkdown(values)
+        let second = renderTeacherAgentsMarkdown(values)
+        @Expect(values.size, Int64(17))
+        @Expect(first.contains("Title rule-16"), true)
+        @Expect(first.contains("中文🙂"), true)
+        @Expect(first.toArray().size > 12000, true)
+        @Expect(second, first)
     }
 
-    // RBM-T-N01: Skills cap, sensitive text rejection, and body conflicts are unaffected.
+    // TRCU-POS-01: the pipeline budget accepts more than 16 Rule assets.
+    @TestCase public func seventeenRulesPassPipelineBudget(): Unit {
+        let identities = ArrayList<TeacherContextBaseAssetIdentity>()
+        for (candidate in rbmSeventeenCandidates()) {
+            identities.add(TeacherContextBaseAssetIdentity(candidate.ruleId,
+                candidate.canonicalHash, content: candidate.body))
+        }
+        validateTeacherFailureAssetLaneBudget("rules", identities.toArray(),
+            renderTeacherAgentsMarkdown(rbmSeventeenCandidates()))
+    }
+
+    // TRCU-NEG-01: Skills count/byte caps, sensitive text, and Rule conflicts remain closed.
     @TestCase public func unrelatedSafetyAndConflictGatesRemainClosed(): Unit {
-        let identity = TeacherContextBaseAssetIdentity("skill-a",
-            "sha256:${String(Array<Rune>(64, repeat: r'a'))}", content: "x")
+        let skillIdentities = ArrayList<TeacherContextBaseAssetIdentity>()
+        for (i in 0..17) {
+            skillIdentities.add(TeacherContextBaseAssetIdentity("skill-${i}",
+                "sha256:${String(Array<Rune>(64, repeat: r'a'))}", content: "x"))
+        }
+        var skillCount = ""
+        try { validateTeacherFailureAssetLaneBudget("skills", skillIdentities.toArray(), "x") }
+        catch (e: Exception) { skillCount = e.message }
+        @Expect(skillCount, "candidate_lane_budget_exceeded")
+
         var skill = ""
-        try { validateTeacherFailureAssetLaneBudget("skills", [identity],
+        try { validateTeacherFailureAssetLaneBudget("skills", [skillIdentities[0]],
             String(Array<Rune>(24577, repeat: r'x'))) }
         catch (e: Exception) { skill = e.message }
         @Expect(skill, "candidate_lane_budget_exceeded")
+        validateTeacherFailureAssetLaneBudget("skills", [skillIdentities[0]],
+            String(Array<Rune>(24576, repeat: r'x')))
 
         var sensitive = ""
         try { _ = rbmCandidate("unsafe-rule", "token=secret") }
@@ -83,7 +115,7 @@ public class TeacherRulesBudgetPolicyTest {
         @Expect(conflict, "candidate_generation_invalid")
     }
 
-    // RBM-T-H01: legacy <=8192 canonical rendering remains byte-for-byte unchanged.
+    // TRCU-HIST-01: legacy <=16 canonical rendering remains byte-for-byte unchanged.
     @TestCase public func legacyRuleRenderingBytesStayUnchanged(): Unit {
         let candidate = s2RuleCandidate()
         let expected = "# Student Rules\n\n## Preserve Rune boundaries\n\n" +

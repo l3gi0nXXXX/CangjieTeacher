@@ -118,6 +118,39 @@ private func combineSibling(root: String, base: TeacherContextBaseStateV2,
 
 @Test
 public class TeacherContextCandidateCombineTest {
+    // TRCU-POS-01: candidate delta parsing accepts a seventeenth Rule while the
+    // independent source-export fan-in cap remains unchanged.
+    @TestCase public func combinesAndReloadsSeventeenRuleDeltas(): Unit {
+        let root = "/tmp/teacher-combine-seventeen-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path(root), recursive: true)
+            let prepared = combinePrepare(root)
+            let sourceExecutor = CombineStudentExecutor()
+            let firstSources = ArrayList<String>()
+            for (i in 1..17) {
+                firstSources.add(combineSibling(root, prepared[0], prepared[1], i,
+                    sourceExecutor))
+            }
+            let combinedSixteen = combineTeacherContextCandidateSetsV2(
+                TeacherContextCandidateCombineRequestV2(root, firstSources.toArray(),
+                    "${root}/base-context", prepared[1], combineFixtures(),
+                    CombineStudentExecutor(), "rules-count-sixteen", "${root}/exports"))
+            let seventeenth = combineSibling(root, prepared[0], prepared[1], 17,
+                sourceExecutor)
+            let combinedSeventeen = combineTeacherContextCandidateSetsV2(
+                TeacherContextCandidateCombineRequestV2(root,
+                    ["${root}/exports/${combinedSixteen.candidateSetId}", seventeenth],
+                    "${root}/base-context", prepared[1], combineFixtures(),
+                    CombineStudentExecutor(), "rules-count-seventeen", "${root}/exports"))
+            @Expect(combinedSeventeen.rules.count, prepared[0].rulesCount + 17)
+            let reloaded = parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/rules-count-seventeen",
+                baseContextRoot: "${root}/base-context")
+            @Expect(reloaded.rules.count, combinedSeventeen.rules.count)
+            @Expect(reloaded.rules.visibleContent.contains("Preserve Rune boundary 17 中文🙂"), true)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
     @TestCase public func revalidatesOneRulesCandidateWithoutSemanticDrift(): Unit {
         let root = "/tmp/teacher-revalidate-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
         try {

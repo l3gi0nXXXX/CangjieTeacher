@@ -191,8 +191,8 @@ private func teacherPipelineClassificationHash(first: TeacherFailureAssetClassif
 
 public func validateTeacherFailureAssetLaneBudget(lane: String,
     assets: Array<TeacherContextBaseAssetIdentity>, visible: String): Unit {
-    if (!["rules", "skills"].contains(lane) || assets.size > 16 ||
-        (lane == "skills" && visible.toArray().size > 24576)) {
+    if (!["rules", "skills"].contains(lane) ||
+        (lane == "skills" && (assets.size > 16 || visible.toArray().size > 24576))) {
         throw IllegalArgumentException("candidate_lane_budget_exceeded")
     }
 }

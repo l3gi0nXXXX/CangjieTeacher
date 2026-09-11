@@ -128,7 +128,7 @@ private func teacherRuleSorted(values: Array<TeacherRuleCandidate>): Array<Teach
 }
 
 public func renderTeacherAgentsMarkdown(values: Array<TeacherRuleCandidate>): String {
-    if (values.isEmpty() || values.size > 16) { throw IllegalArgumentException("candidate_generation_invalid") }
+    if (values.isEmpty()) { throw IllegalArgumentException("candidate_generation_invalid") }
     let identities = HashMap<String, String>(); let bodies = HashSet<String>(); var out = "# Student Rules\n"
     for (value in teacherRuleSorted(values)) {
         let identity = "${value.conceptId}|${value.sourceEvidenceKind}|${value.sourceEvidenceHash}"
