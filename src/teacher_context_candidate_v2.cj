@@ -1313,6 +1313,9 @@ public func combineTeacherContextCandidateSetsV2(
         !teacherArtifactSafeComponent(request.candidateSetId)) {
         throw IllegalArgumentException("candidate_combine_invalid")
     }
+    // The exported reader requires complete rule-local category evidence. Reject an
+    // incomplete shared bundle before invoking the Student provider for every fixture.
+    validateTeacherPipelineFixtureCoverage("rules", request.fixtures)
     let base = loadTeacherContextBaseStateV2(request.allowedRoot, request.baseContextRoot)
     let closure = bindTeacherContextSourceClosureToBase(request.sourceClosure, base.closureBindings)
     if (closure.manifest.sourceKind != "completion_failures") {

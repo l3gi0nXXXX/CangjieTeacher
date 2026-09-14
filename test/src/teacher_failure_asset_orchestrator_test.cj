@@ -1892,6 +1892,72 @@ public class TeacherFailureAssetOrchestratorTest {
                 String(Array<Rune>(24576, repeat: r'x')))
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
+
+    // CC2-UT-01/CC2-POS-01/CC2-BND-01: two sibling replacements against the
+    // same base are combined into one stable, priority-ordered projection and
+    // resealed with one fresh all-category Student execution set.
+    @TestCase public func combinesTwoDifferentRuleReplacementsAgainstSameBase(): Unit {
+        let failure = parseTeacherCompletionFailureInput(teacherReadUtf8File(
+            "fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
+        let classification = s2InternalClassification(
+            "rules_gap", false, false, true, "missing_global_invariant")
+        let source = buildTeacherContextSourceManifest("completion_failures",
+            ["sha256:${failure.evidenceHash}"])
+        let root = "/tmp/teacher-two-replacements-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/exports"), recursive: true)
+            Directory.create(Path("${root}/source/sources"), recursive: true)
+            Directory.create(Path("${root}/protected"), recursive: true)
+            _ = teacherAtomicWrite("${root}/source/source-manifest.json",
+                renderTeacherContextSourceManifest(source) + "\n")
+            _ = teacherAtomicWrite("${root}/source/sources/completion-failure.json",
+                renderTeacherCompletionFailureInput(failure) + "\n")
+            _ = teacherAtomicWrite("${root}/protected/completion-failure.json",
+                renderTeacherCompletionFailureInput(failure) + "\n")
+            let closure = loadTeacherContextSourceClosure(root, "${root}/source", "${root}/protected")
+            let basePath = s2BudgetRulesBase(root)
+            let base = loadTeacherContextBaseStateV2(root, basePath)
+            let fixtures = s2FullFixtures("two-replace")
+            let atom = s2AtomBundle(
+                "sha256:${String(Array<Rune>(64, repeat: r'4'))}", "humaneval_164_derived")
+            let unusedKnowledge = TeacherFailureKnowledgeRequest("unused", "unused", atom[0], atom[1],
+                "${root}/unused", closure.protectedArtifacts)
+            var baseAHash = ""; var baseBHash = ""
+            for (asset in base.rulesAssets) {
+                if (asset.assetId == "base-a") { baseAHash = asset.hash }
+                if (asset.assetId == "base-b") { baseBHash = asset.hash }
+            }
+            let first = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                classification, classification, "replace base a", S2ReplaceBaselineGenerator(),
+                fixtures, fixtures, R6CandidateAwareFixtureExecutor(), unusedKnowledge,
+                ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()), closure, base,
+                "replace-base-a", "base-a", "base-a-concept", "unused-skill",
+                "replace", baseAHash, "add", "", root, "${root}/exports"))
+            let second = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure,
+                classification, classification, "replace base b", S2ReplaceBaselineGenerator(),
+                fixtures, fixtures, R6CandidateAwareFixtureExecutor(), unusedKnowledge,
+                ScaffoldTeacherFailureKnowledgeAdapter(S2AtomExecutor()), closure, base,
+                "replace-base-b", "base-b", "base-b-concept", "unused-skill",
+                "replace", baseBHash, "add", "", root, "${root}/exports"))
+            @Expect(first.candidateSetV2.isSome(), true)
+            @Expect(second.candidateSetV2.isSome(), true)
+            let executor = R6CandidateAwareFixtureExecutor()
+            let combined = combineTeacherContextCandidateSetsV2(
+                TeacherContextCandidateCombineRequestV2(root,
+                    ["${root}/exports/replace-base-a", "${root}/exports/replace-base-b"],
+                    basePath, closure, fixtures, executor, "combined-two-replacements",
+                    "${root}/exports"))
+            @Expect(combined.rules.count, Int64(2))
+            @Expect(combined.rules.visibleContent.contains("追加新约束🙂"), true)
+            @Expect(combined.rules.visibleContent.startsWith("# Student Rules\n\n## Base A"), true)
+            @Expect(executor.projectionHashes.size, fixtures.size)
+            for (hash in executor.projectionHashes) { @Expect(hash, combined.rules.hash) }
+            let reloaded = parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/combined-two-replacements", baseContextRoot: basePath)
+            @Expect(reloaded.rules.visibleContent, combined.rules.visibleContent)
+            @Expect(reloaded.candidateSetHash, combined.candidateSetHash)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
 }
 
 private func s2CandidatePart(value:String):String{"${value.toArray().size}:${value}"}

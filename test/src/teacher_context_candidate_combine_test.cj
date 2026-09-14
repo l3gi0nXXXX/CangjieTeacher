@@ -365,6 +365,27 @@ public class TeacherContextCandidateCombineTest {
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 
+    // CC2-NEG-02: a shared combine bundle with fewer than three independent
+    // generalization fixtures is rejected before any Student provider call.
+    @TestCase public func rejectsIncompleteCombineCoverageBeforeStudentExecution(): Unit {
+        let root = "/tmp/teacher-combine-coverage-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path(root), recursive: true)
+            let prepared = combinePrepare(root); let sourceExecutor = CombineStudentExecutor()
+            let sources = [combineSibling(root, prepared[0], prepared[1], 1, sourceExecutor),
+                combineSibling(root, prepared[0], prepared[1], 2, sourceExecutor)]
+            let incomplete = combineFixtures()[..5]
+            let executor = CombineStudentExecutor(); var diagnostic = ""
+            try { _ = combineTeacherContextCandidateSetsV2(TeacherContextCandidateCombineRequestV2(
+                root, sources, "${root}/base-context", prepared[1], incomplete, executor,
+                "incomplete-coverage", "${root}/exports")) }
+            catch (e: Exception) { diagnostic = e.message }
+            @Expect(diagnostic, "candidate_test_category_count_invalid")
+            @Expect(executor.calls, Int64(0))
+            @Expect(exists(Path("${root}/exports/incomplete-coverage")), false)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
     @TestCase public func rejectsDuplicateAssetAndProtectedCombination(): Unit {
         let root = "/tmp/teacher-combine-negative-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
         try {

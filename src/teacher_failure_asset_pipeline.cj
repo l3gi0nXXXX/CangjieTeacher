@@ -129,7 +129,7 @@ private func teacherPipelineAllPassed(values: Array<TeacherAssetFixtureExecution
 // Reject incomplete fixture bundles before any generation or validation provider is invoked.
 // The exported candidate reader requires rule-local evidence for every category and at least
 // three independent generalization fixtures, so the writer must enforce the same contract.
-private func validateTeacherPipelineFixtureCoverage(lane: String,
+func validateTeacherPipelineFixtureCoverage(lane: String,
     fixtures: Array<TeacherAssetFixture>): Unit {
     var unit: Int64 = 0; var positive: Int64 = 0; var negative: Int64 = 0
     var boundary: Int64 = 0; var generalization: Int64 = 0
