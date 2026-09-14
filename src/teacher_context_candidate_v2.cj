@@ -1161,6 +1161,7 @@ public func revalidateTeacherContextCandidateSetV2(
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
     var projectedAssets = base.rulesAssets
+    let changedRules = ArrayList<String>()
     for (id in sortedIds) {
         let operationObject = JsonValue.fromStr(
             teacherV2File(candidate.rules.files, "${id}/operation.json").trimAscii()).asObject()
@@ -1176,6 +1177,7 @@ public func revalidateTeacherContextCandidateSetV2(
             teacherV2String(operationObject, "newHash"), base.rulesAssets)
         let single = teacherV2File(candidate.rules.files, "${id}/AGENTS.md")
         let fragment = String(single.toRuneArray()["# Student Rules\n".toRuneArray().size..])
+        changedRules.add(fragment)
         projectedAssets = applyTeacherContextAssetOperation(projectedAssets, operation, fragment,
             priority: teacherV2Int(manifestObject, "priority"))
     }
@@ -1226,6 +1228,7 @@ public func revalidateTeacherContextCandidateSetV2(
         throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
     var projectedSkillAssets = base.skillsAssets
+    let changedSkills = ArrayList<String>()
     for (id in sortedSkillIds) {
         let operationObject = JsonValue.fromStr(
             teacherV2File(candidate.skills.files, "${id}/operation.json").trimAscii()).asObject()
@@ -1235,8 +1238,10 @@ public func revalidateTeacherContextCandidateSetV2(
             teacherV2String(operationObject, "operation"),
             teacherV2String(operationObject, "expectedOldHash"),
             teacherV2String(operationObject, "newHash"), base.skillsAssets)
+        let changedSkill = teacherV2File(candidate.skills.files, "${id}/SKILL.md")
+        changedSkills.add(changedSkill)
         projectedSkillAssets = applyTeacherContextAssetOperation(projectedSkillAssets, operation,
-            teacherV2File(candidate.skills.files, "${id}/SKILL.md"))
+            changedSkill)
         if (teacherV2String(manifestObject, "id") != id) {
             throw IllegalArgumentException("candidate_lane_hash_mismatch")
         }
@@ -1286,8 +1291,10 @@ public func revalidateTeacherContextCandidateSetV2(
     let protected = ArrayList<String>()
     for (value in closure.protectedArtifacts) { protected.add(value) }
     for (value in base.protectedArtifacts) { protected.add(value) }
-    let knowledgeAudit = if (candidate.knowledge.eligible) { knowledge.visibleContent } else { "" }
-    if (!auditTeacherAssetCombinationLeakage(visible, skillVisible, knowledgeAudit,
+    let changedKnowledge = if (candidate.knowledge.eligible) { knowledge.visibleContent } else { "" }
+    if (!auditTeacherIncrementalAssetCombinationLeakage(
+        teacherJoin(changedRules.toArray(), "\n"), teacherJoin(changedSkills.toArray(), "\n"),
+        changedKnowledge, visible, skillVisible, changedKnowledge,
         protected.toArray()).passed) { throw IllegalArgumentException("protected_asset_combination") }
     let revalidated = sealTeacherContextCandidateSetV2(request.candidateSetId, base.compositeHash,
         "student_validated", candidate.classificationManifestHash, closure, rules, skills,
@@ -1368,6 +1375,7 @@ public func combineTeacherContextCandidateSetsV2(
 
     // Build the exact final projection from sibling semantic content before any new execution.
     var projectedAssets = base.rulesAssets
+    let changedRules = ArrayList<String>()
     for (entry in sourceRules) {
         let oldOperation = JsonValue.fromStr(
             teacherV2File(entry[0], "${entry[1]}/operation.json").trimAscii()).asObject()
@@ -1378,6 +1386,7 @@ public func combineTeacherContextCandidateSetsV2(
             teacherV2String(oldOperation, "newHash"), base.rulesAssets)
         let single = teacherV2File(entry[0], "${entry[1]}/AGENTS.md")
         let fragment = String(single.toRuneArray()["# Student Rules\n".toRuneArray().size..])
+        changedRules.add(fragment)
         projectedAssets = applyTeacherContextAssetOperation(projectedAssets, operation, fragment,
             priority: teacherV2Int(oldManifest, "priority"))
     }
@@ -1411,8 +1420,11 @@ public func combineTeacherContextCandidateSetsV2(
     let protected = ArrayList<String>()
     for (value in closure.protectedArtifacts) { protected.add(value) }
     for (value in base.protectedArtifacts) { protected.add(value) }
-    if (!auditTeacherAssetCombinationLeakage(visible, base.skillsVisible, "",
-        protected.toArray()).passed) { throw IllegalArgumentException("protected_asset_combination") }
+    if (!auditTeacherIncrementalAssetCombinationLeakage(
+        teacherJoin(changedRules.toArray(), "\n"), "", "", visible, base.skillsVisible,
+        "", protected.toArray()).passed) {
+        throw IllegalArgumentException("protected_asset_combination")
+    }
     let candidate = sealTeacherContextCandidateSetV2(request.candidateSetId, base.compositeHash,
         "student_validated", teacherV2CombineClassificationHash(classifications.toArray()),
         closure, rules, skills, knowledge, base.knowledgeVersion)

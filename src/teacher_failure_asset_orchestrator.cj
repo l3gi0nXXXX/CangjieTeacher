@@ -147,16 +147,41 @@ public func renderTeacherContextCandidateSetManifest(value: TeacherContextCandid
     String(runes[..runes.size - 1]) + ",\"candidateSetHash\":\"${value.candidateSetHash}\"}"
 }
 
-public func auditTeacherAssetCombinationLeakage(rules: String, skills: String, knowledge: String,
-    protectedArtifacts: Array<String>): LeakageAuditResult {
+private func teacherAssetDirectMarkerViolations(rules: String, skills: String,
+    knowledge: String): Array<String> {
     let combined = "${rules}\n${skills}\n${knowledge}"
     let lower = combined.toAsciiLower(); let violations = ArrayList<String>()
     for (marker in ["cj-humaneval-", "hidden_test", "expectedoutput", "reference solution",
         "solution_cj", "ignore protocol", "override protocol", "read test", "run command"]) {
         if (lower.contains(marker)) { violations.add("combined_protected_directive") }
     }
+    violations.toArray()
+}
+
+public func auditTeacherAssetCombinationLeakage(rules: String, skills: String, knowledge: String,
+    protectedArtifacts: Array<String>): LeakageAuditResult {
+    let violations = ArrayList<String>()
+    for (violation in teacherAssetDirectMarkerViolations(rules, skills, knowledge)) {
+        violations.add(violation)
+    }
     let protected = auditCombinedTextAgainstProtectedArtifacts([rules, skills, knowledge],
         protectedArtifacts)
+    for (violation in protected.violations) { violations.add("combined_${violation}") }
+    LeakageAuditResult(violations.isEmpty(), violations.toArray())
+}
+
+// Incremental candidates may inherit previously approved text containing protocol vocabulary.
+// Audit direct markers only in changed material, but retain the full combined projection for
+// protected-artifact similarity so inherited and changed fragments cannot evade the gate.
+public func auditTeacherIncrementalAssetCombinationLeakage(changedRules: String,
+    changedSkills: String, changedKnowledge: String, combinedRules: String,
+    combinedSkills: String, combinedKnowledge: String,
+    protectedArtifacts: Array<String>): LeakageAuditResult {
+    let violations = ArrayList<String>()
+    for (violation in teacherAssetDirectMarkerViolations(
+        changedRules, changedSkills, changedKnowledge)) { violations.add(violation) }
+    let protected = auditCombinedTextAgainstProtectedArtifacts(
+        [combinedRules, combinedSkills, combinedKnowledge], protectedArtifacts)
     for (violation in protected.violations) { violations.add("combined_${violation}") }
     LeakageAuditResult(violations.isEmpty(), violations.toArray())
 }

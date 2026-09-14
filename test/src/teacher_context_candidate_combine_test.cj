@@ -74,6 +74,69 @@ private func combinePrepare(root: String): (TeacherContextBaseStateV2, TeacherCo
         loadTeacherContextSourceClosure(root, "${root}/source-root", "${root}/protected-root"))
 }
 
+private func combineResealTrailingHash(raw: String, marker: String): (String, String) {
+    let clean = raw.trimAscii(); let runes = clean.toRuneArray()
+    let suffixSize = (marker + "sha256:" + String(Array<Rune>(64, repeat: r'0')) + "\"}")
+        .toRuneArray().size
+    let prefix = String(runes[..runes.size - suffixSize])
+    let hash = "sha256:${teacherStableHash(prefix + "}")}"
+    (prefix + marker + hash + "\"}\n", hash)
+}
+
+private func combineInstallHistoricalMarkerBase(root: String): TeacherContextBaseStateV2 {
+    let baseRoot = "${root}/base-context"
+    let body = "Retain approved solution_cj schema."
+    let content = "\n## Existing rule\n\n${body}\n\nTrigger: review\nScope: global\n"
+    let sourceHash = "sha256:${String(Array<Rune>(64, repeat: r'1'))}"
+    let fields = ["existing-rule", "existing-rule-concept", "Existing rule", body, "review",
+        "global", "100", "independent_manifest", sourceHash, "rules", "independent",
+        "sha256:${String(Array<Rune>(64, repeat: r'6'))}",
+        "sha256:${String(Array<Rune>(64, repeat: r'7'))}",
+        "sha256:${String(Array<Rune>(64, repeat: r'8'))}",
+        "sha256:${String(Array<Rune>(64, repeat: r'9'))}"]
+    let canonical = teacherJoin(fields.map({field: String => "${field.toArray().size}:${field}"}), "")
+    let oldBody = "Keep existing rule context."
+    let oldContent = "\\n## Existing rule\\n\\nKeep existing rule context.\\n\\n" +
+        "Trigger: review\\nScope: global\\n"
+    let escapedContent = content.replace("\n", "\\n")
+    var rules = teacherReadUtf8File("${baseRoot}/student-agents-rules.json")
+        .replace("\"contentBytes\":94", "\"contentBytes\":${("# Student Rules\n" + content).toArray().size}")
+        .replace("\"body\":\"${oldBody}\"", "\"body\":\"${body}\"")
+        .replace("\"contentHash\":\"sha256:6872b810dc41a35220b0910ae7f134afa98e8749dff490ebf285537aabe668b6\"",
+            "\"contentHash\":\"sha256:${teacherStableHash(content)}\"")
+        .replace("\"canonicalHash\":\"sha256:d9f6c81e7341a5e33fe9896e0bb7531fb1cb6b890fc9f824f336332d42e57f5d\"",
+            "\"canonicalHash\":\"sha256:${teacherStableHash(canonical)}\"")
+        .replace("\"content\":\"${oldContent}\"", "\"content\":\"${escapedContent}\"")
+    let sealedRules = combineResealTrailingHash(rules, ",\"canonicalHash\":\"")
+    let visible = "# Student Rules\n" + content
+    let rulesHash = "sha256:${teacherStableHash(visible)}"
+    let skillsHash = "sha256:fc678ff9d5360559bb4455838eafaf91544a9ad42e747e6b8c453ebe7c335f14"
+    let knowledgeHash = "sha256:39c400fb1e29b16784f5305012430e3cdcc35e7d4b2c6aceb37b4e6892d29ece"
+    let sourceClosureHash = "sha256:${String(Array<Rune>(64, repeat: r'3'))}"
+    let protectedClosureHash = "sha256:${String(Array<Rune>(64, repeat: r'4'))}"
+    let combinationValues = [rulesHash, skillsHash, knowledgeHash, sourceClosureHash,
+        protectedClosureHash]
+    let combinationEvidence = teacherJoin(combinationValues.map(
+        {value: String => "${value.toArray().size}:${value}"}), "")
+    let combinationHash = "sha256:${teacherStableHash(combinationEvidence)}"
+    var manifest = teacherReadUtf8File("${baseRoot}/student-context-manifest.json")
+        .replace("sha256:f973c7709689b1a6a9490e07ad84c8349b2388f575560dc3bed646f9cf878185", rulesHash)
+        .replace("sha256:ace4b0ba120c254d6046570fc0f7be047a40367c982649997f95e7811243a1f0",
+            sealedRules[1])
+        .replace("\"rulesContentBytes\":94", "\"rulesContentBytes\":${visible.toArray().size}")
+        .replace("sha256:73661941f207eff70f655dfca65602ede84213e59c1c575584125b6a3377ff47",
+            combinationHash)
+    manifest = combineResealTrailingHash(manifest, ",\"compositeHash\":\"")[0]
+    let audit = teacherReadUtf8File("${baseRoot}/combination-audit.json").replace(
+        "sha256:73661941f207eff70f655dfca65602ede84213e59c1c575584125b6a3377ff47",
+        combinationHash)
+    _ = teacherAtomicWrite("${baseRoot}/student-agents-rules.json", sealedRules[0])
+    _ = teacherAtomicWrite("${baseRoot}/AGENTS.md", visible)
+    _ = teacherAtomicWrite("${baseRoot}/student-context-manifest.json", manifest)
+    _ = teacherAtomicWrite("${baseRoot}/combination-audit.json", audit)
+    loadTeacherContextBaseStateV2(root, baseRoot)
+}
+
 private func combineSibling(root: String, base: TeacherContextBaseStateV2,
     closure: TeacherContextSourceClosure, index: Int64, executor: CombineStudentExecutor): String {
     let hash = "77271cefb38180b274bc6e41f8a5e9feddc035db05c30947dffbd544d2cd4319"
@@ -118,6 +181,63 @@ private func combineSibling(root: String, base: TeacherContextBaseStateV2,
 
 @Test
 public class TeacherContextCandidateCombineTest {
+    // TCS-POS-01: inherited, previously approved protocol vocabulary is not a new delta leak.
+    @TestCase public func incrementalAuditAllowsInheritedHistoricalDirectMarker(): Unit {
+        let audit = auditTeacherIncrementalAssetCombinationLeakage(
+            "new reusable rule", "", "", "historical solution_cj contract\nnew reusable rule",
+            "existing skill", "existing knowledge", [])
+        @Expect(audit.passed, true)
+        @Expect(audit.violations.isEmpty(), true)
+    }
+
+    // TCS-NEG-01: marker checks remain case-insensitive and apply to newly changed material.
+    @TestCase public func incrementalAuditRejectsDirectMarkerInChangedDelta(): Unit {
+        let audit = auditTeacherIncrementalAssetCombinationLeakage(
+            "new SoLuTiOn_Cj directive", "", "", "historical rule\nnew SoLuTiOn_Cj directive",
+            "existing skill", "existing knowledge", [])
+        @Expect(audit.passed, false)
+        @Expect(audit.violations.contains("combined_protected_directive"), true)
+    }
+
+    // TCS-NEG-02: similarity still sees inherited and changed text as one full projection.
+    @TestCase public func incrementalAuditRejectsProtectedSimilarityAcrossInheritedAndDelta(): Unit {
+        let inherited = "historical rule\nScope: global"
+        let changed = "\n## Reusable rule\nnew guidance"
+        let protected = "scope global ## reusable"
+        @Expect(auditTeacherAssetCombinationLeakage(inherited, "", "", [protected]).passed, true)
+        @Expect(auditTeacherAssetCombinationLeakage(changed, "", "", [protected]).passed, true)
+        let audit = auditTeacherIncrementalAssetCombinationLeakage(changed, "", "",
+            "${inherited} ${changed}", "", "", [protected])
+        @Expect(audit.passed, false)
+        @Expect(audit.violations.contains("combined_protected_artifact_similarity"), true)
+    }
+
+    // TCS-UT-01: an empty changed set cannot disable full-context protected similarity.
+    @TestCase public func incrementalAuditUsesFullContextAtEmptyDeltaBoundary(): Unit {
+        let protected = "stable protected historical phrase"
+        let audit = auditTeacherIncrementalAssetCombinationLeakage("", "", "",
+            protected, "", "", [protected])
+        @Expect(audit.passed, false)
+        @Expect(audit.violations.contains("combined_protected_artifact_similarity"), true)
+    }
+
+    // TCS-POS-01 integration: revalidation accepts a safe delta over an approved historical Rule.
+    @TestCase public func revalidatesSafeDeltaOverHistoricalSolutionMarker(): Unit {
+        let root = "/tmp/teacher-revalidate-historical-marker-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path(root), recursive: true)
+            let prepared = combinePrepare(root)
+            let base = combineInstallHistoricalMarkerBase(root)
+            let source = combineSibling(root, base, prepared[1], 1, CombineStudentExecutor())
+            let revalidated = revalidateTeacherContextCandidateSetV2(
+                TeacherContextCandidateCombineRequestV2(root, [source], "${root}/base-context",
+                    prepared[1], combineFixtures(), CombineStudentExecutor(),
+                    "revalidated-historical-marker", "${root}/exports"))
+            @Expect(revalidated.rules.visibleContent.contains("approved solution_cj"), true)
+            @Expect(revalidated.rules.visibleContent.contains("Apply Rune-safe boundary policy 1"), true)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
     // TRCU-POS-01: candidate delta parsing accepts a seventeenth Rule while the
     // independent source-export fan-in cap remains unchanged.
     @TestCase public func combinesAndReloadsSeventeenRuleDeltas(): Unit {
