@@ -720,7 +720,7 @@ private func teacherStudentRetryableTransportFailure(result: TeacherStudentRunti
     raw: String): Bool {
     if (result.timedOut || raw == "invalid_response_encoding") { return true }
     let events = try { teacherStudentCompletionEvents(raw) }
-        catch (_: Exception) { return result.exitCode != 0 }
+        catch (_: Exception) { return true }
     var terminalCount: Int64 = 0
     var apiFailure = false
     for (event in events) {

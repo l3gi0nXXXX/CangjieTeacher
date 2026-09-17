@@ -160,6 +160,8 @@ private class TtrSequencedRunner <: TeacherStudentRuntimeExecutor {
         calls += 1
         if (mode == "timeout") { return TeacherStudentRuntimeResult(124, "", "", timedOut: true) }
         if (mode == "process") { return TeacherStudentRuntimeResult(127, "", "") }
+        if (mode == "empty") { return TeacherStudentRuntimeResult(0, "", "") }
+        if (mode == "malformed") { return TeacherStudentRuntimeResult(0, "{malformed", "") }
         if (mode == "invalid-encoding") {
             File.writeTo(Path("${spec.cwd}/transcript.json"), [UInt8(0xff)])
             return TeacherStudentRuntimeResult(0, "", "")
@@ -172,7 +174,7 @@ private class TtrSequencedRunner <: TeacherStudentRuntimeExecutor {
                 "\"terminal_reason\":\"api_error\"}", "")
         }
         let observedModel = if (mode == "identity") { "other-model" } else { "glm-5.2" }
-        let solution = if (mode == "business") {
+        let solution = if (mode == "business" || mode == "schema") {
             "{\\\"solution_cj\\\":\\\"positive_passed\\\",\\\"extra\\\":true}"
         } else { "{\\\"solution_cj\\\":\\\"positive_passed\\\"}" }
         let assistant = "{\"type\":\"assistant\",\"message\":{" +
@@ -321,6 +323,29 @@ public class TeacherFailureAssetTestExecutorTest {
         } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 
+    // TTR-POS-02: exit-zero empty or malformed streams have no frozen completion and retry.
+    @TestCase public func ttrPos02RetriesExitZeroIncompleteStreams(): Unit {
+        for (mode in ["empty", "malformed"]) {
+            let root = "/tmp/teacher-ttr-pos-${mode}-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+            try {
+                Directory.create(Path("${root}/workspace"), recursive: true)
+                _ = teacherAtomicWrite("${root}/runtime", "runtime\n")
+                let canonical = canonicalize(Path(root)).toString()
+                let control = r6Control("GLM-5.2", retryBudget: 1)
+                _ = teacherAtomicWrite("${root}/completion-control.json", control)
+                let identity = r6Identity("${canonical}/runtime", control)
+                let runner = TtrSequencedRunner([mode, "success"])
+                let executor = StudentCompletionNonHumanEvalExecutor("${canonical}/runtime",
+                    canonical, "${canonical}/workspace", "${canonical}/completion-control.json",
+                    identity, executor: runner)
+                let target = buildTeacherAssetValidationTarget("rules", "中文🙂", "none", identity)
+                @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], executor,
+                    target)[0].passed, true)
+                @Expect(runner.calls, Int64(2))
+            } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+        }
+    }
+
     // TTR-BND-01: invalid UTF-8 is retryable and cannot contaminate the next attempt.
     @TestCase public func ttrBnd01RetriesInvalidUtf8InIsolatedAttempt(): Unit {
         let root = "/tmp/teacher-ttr-bnd-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
@@ -368,6 +393,13 @@ public class TeacherFailureAssetTestExecutorTest {
     // TTR-NEG-02: a complete verifier/business failure never retries.
     @TestCase public func ttrNeg02DoesNotRetryBusinessFailure(): Unit {
         let result = ttrRejectedCompletionResult("business")
+        @Expect(result[0], "candidate_test_evidence_invalid")
+        @Expect(result[1], Int64(1))
+    }
+
+    // TTR-NEG-03: a parseable terminal schema failure is frozen and never retried.
+    @TestCase public func ttrNeg03DoesNotRetryCompleteTerminalSchemaFailure(): Unit {
+        let result = ttrRejectedCompletionResult("schema")
         @Expect(result[0], "candidate_test_evidence_invalid")
         @Expect(result[1], Int64(1))
     }
