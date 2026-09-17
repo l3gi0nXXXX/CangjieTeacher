@@ -1,6 +1,7 @@
 package cangjie_teacher_test
 
 import std.unittest.testmacro.*
+import std.collection.*
 import std.fs.*
 import std.time.*
 import stdx.encoding.json.*
@@ -139,13 +140,70 @@ private class R6StudentVerifierRunner <: TeacherStudentRuntimeExecutor {
     }
 }
 
-private func r6Control(model: String): String {
+private func r6Control(model: String, retryBudget!: Int64 = 0): String {
     renderTeacherStudentCompletionControl(TeacherStudentCompletionControl(
         "D-ckb-mcp-http", "completion-only-v1", 1,
         "sha256:${teacherStableHash(teacherStudentCompletionOutputSchema())}",
-        "sha256:${teacherStableHash("sampling")}", 65536, 0, 600,
+        "sha256:${teacherStableHash("sampling")}", 65536, retryBudget, 600,
         "sha256:${teacherStableHash("runtime-config")}",
         teacherStudentCompletionCommandHash(model)))
+}
+
+private class TtrSequencedRunner <: TeacherStudentRuntimeExecutor {
+    public let modes: Array<String>
+    public var calls: Int64 = 0
+    public let roots = ArrayList<String>()
+    public init(modes: Array<String>) { this.modes = modes }
+    public func execute(spec: TeacherStudentRuntimeSpec): TeacherStudentRuntimeResult {
+        roots.add(spec.cwd)
+        let mode = modes[calls]
+        calls += 1
+        if (mode == "timeout") { return TeacherStudentRuntimeResult(124, "", "", timedOut: true) }
+        if (mode == "process") { return TeacherStudentRuntimeResult(127, "", "") }
+        if (mode == "invalid-encoding") {
+            File.writeTo(Path("${spec.cwd}/transcript.json"), [UInt8(0xff)])
+            return TeacherStudentRuntimeResult(0, "", "")
+        }
+        let initEvent = "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"GLM-5.2\"}"
+        if (mode == "no-terminal") { return TeacherStudentRuntimeResult(0, initEvent, "") }
+        if (mode == "api") {
+            return TeacherStudentRuntimeResult(1, initEvent + "\n" +
+                "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true," +
+                "\"terminal_reason\":\"api_error\"}", "")
+        }
+        let observedModel = if (mode == "identity") { "other-model" } else { "glm-5.2" }
+        let solution = if (mode == "business") {
+            "{\\\"solution_cj\\\":\\\"positive_passed\\\",\\\"extra\\\":true}"
+        } else { "{\\\"solution_cj\\\":\\\"positive_passed\\\"}" }
+        let assistant = "{\"type\":\"assistant\",\"message\":{" +
+            "\"role\":\"assistant\",\"model\":\"${observedModel}\"," +
+            "\"content\":[{\"type\":\"text\",\"text\":\"${solution}\"}]}}"
+        let terminal = "{\"type\":\"result\",\"subtype\":\"success\"," +
+            "\"is_error\":false,\"modelUsage\":{\"GLM-5.2\":{}}," +
+            "\"result\":\"${solution}\"}"
+        TeacherStudentRuntimeResult(0, initEvent + "\n" + assistant + "\n" + terminal, "")
+    }
+}
+
+private func ttrRejectedCompletionResult(mode: String): (String, Int64) {
+    let root = "/tmp/teacher-ttr-neg-${mode}-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+    try {
+        Directory.create(Path("${root}/workspace"), recursive: true)
+        _ = teacherAtomicWrite("${root}/runtime", "runtime\n")
+        let canonical = canonicalize(Path(root)).toString()
+        let control = r6Control("GLM-5.2", retryBudget: 3)
+        _ = teacherAtomicWrite("${root}/completion-control.json", control)
+        let identity = r6Identity("${canonical}/runtime", control)
+        let runner = TtrSequencedRunner([mode, "success", "success", "success"])
+        let executor = StudentCompletionNonHumanEvalExecutor("${canonical}/runtime", canonical,
+            "${canonical}/workspace", "${canonical}/completion-control.json", identity,
+            executor: runner)
+        var diagnostic = ""
+        try { _ = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], executor,
+            buildTeacherAssetValidationTarget("rules", "candidate", "none", identity)) }
+        catch (e: Exception) { diagnostic = e.message }
+        (diagnostic, runner.calls)
+    } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
 }
 
 private func r6Identity(runtimeExecutable: String, control: String): TeacherValidationIdentity {
@@ -220,6 +278,119 @@ public class TeacherFailureAssetTestExecutorTest {
         @Expect(parseTeacherStudentValidationTranscript(
             renderTeacherStudentValidationTranscript(transcript)).candidateVisibleHash,
             target.candidateProjectionHash)
+    }
+
+    // TTR-UT-01 / TTR-BND-01: canonical control accepts only retry budgets 0..10.
+    @TestCase public func ttrUt01CompletionControlRetryBudgetContract(): Unit {
+        let raw = r6Control("GLM-5.2")
+        @Expect(parseTeacherStudentCompletionControl(raw).transportRetryBudget, Int64(0))
+        @Expect(renderTeacherStudentCompletionControl(
+            parseTeacherStudentCompletionControl(raw)), raw)
+        for (budget in [Int64(-1), Int64(11)]) {
+            var diagnostic = ""
+            try { _ = r6Control("GLM-5.2", retryBudget: budget) }
+            catch (e: Exception) { diagnostic = e.message }
+            @Expect(diagnostic, "student_completion_control_invalid")
+        }
+    }
+
+    // TTR-POS-01: timeout/process/API/no-terminal failures retry in isolated roots.
+    @TestCase public func ttrPos01RetriesOnlyTransientTransportFailures(): Unit {
+        let root = "/tmp/teacher-ttr-pos-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/workspace"), recursive: true)
+            _ = teacherAtomicWrite("${root}/runtime", "runtime 中文🙂\n")
+            let canonical = canonicalize(Path(root)).toString()
+            let control = r6Control("GLM-5.2", retryBudget: 4)
+            _ = teacherAtomicWrite("${root}/completion-control.json", control)
+            let identity = r6Identity("${canonical}/runtime", control)
+            let runner = TtrSequencedRunner(
+                ["timeout", "process", "api", "no-terminal", "success"])
+            let executor = StudentCompletionNonHumanEvalExecutor("${canonical}/runtime", canonical,
+                "${canonical}/workspace", "${canonical}/completion-control.json", identity,
+                executor: runner)
+            let target = buildTeacherAssetValidationTarget("rules", "候选🙂", "none", identity)
+            let result = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], executor, target)[0]
+            @Expect(result.passed, true)
+            @Expect(result.actualEvidence, "positive_passed")
+            @Expect(runner.calls, Int64(5))
+            for (index in 0..runner.roots.size) {
+                @Expect(runner.roots[index].endsWith("attempt-${index + 1}"), true)
+                @Expect(exists(Path(runner.roots[index]).join("prompt.final.md")), true)
+            }
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
+    // TTR-BND-01: invalid UTF-8 is retryable and cannot contaminate the next attempt.
+    @TestCase public func ttrBnd01RetriesInvalidUtf8InIsolatedAttempt(): Unit {
+        let root = "/tmp/teacher-ttr-bnd-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/workspace"), recursive: true)
+            _ = teacherAtomicWrite("${root}/runtime", "runtime\n")
+            let canonical = canonicalize(Path(root)).toString()
+            let control = r6Control("GLM-5.2", retryBudget: 1)
+            @Expect(parseTeacherStudentCompletionControl(
+                r6Control("GLM-5.2", retryBudget: 10)).transportRetryBudget, Int64(10))
+            _ = teacherAtomicWrite("${root}/completion-control.json", control)
+            let identity = r6Identity("${canonical}/runtime", control)
+            let runner = TtrSequencedRunner(["invalid-encoding", "success"])
+            let executor = StudentCompletionNonHumanEvalExecutor("${canonical}/runtime", canonical,
+                "${canonical}/workspace", "${canonical}/completion-control.json", identity,
+                executor: runner)
+            let target = buildTeacherAssetValidationTarget("rules", "中文🙂", "none", identity)
+            @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], executor, target)[0].passed,
+                true)
+            @Expect(runner.calls, Int64(2))
+            @Expect(exists(Path(runner.roots[0]).join("transcript.json")), true)
+            @Expect(runner.roots[0] != runner.roots[1], true)
+
+            Directory.create(Path("${root}/workspace-exhausted"), recursive: true)
+            let exhaustedRunner = TtrSequencedRunner(["invalid-encoding", "invalid-encoding"])
+            let exhaustedExecutor = StudentCompletionNonHumanEvalExecutor(
+                "${canonical}/runtime", canonical, "${canonical}/workspace-exhausted",
+                "${canonical}/completion-control.json", identity, executor: exhaustedRunner)
+            var exhaustedDiagnostic = ""
+            try { _ = executeTeacherAssetFixtureBundle([s2Fixtures()[0]], exhaustedExecutor,
+                buildTeacherAssetValidationTarget("rules", "耗尽🙂", "none", identity)) }
+            catch (e: Exception) { exhaustedDiagnostic = e.message }
+            @Expect(exhaustedDiagnostic, "invalid_response_encoding")
+            @Expect(exhaustedRunner.calls, Int64(2))
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
+    // TTR-NEG-01: a complete identity failure never retries.
+    @TestCase public func ttrNeg01DoesNotRetryIdentityFailure(): Unit {
+        let result = ttrRejectedCompletionResult("identity")
+        @Expect(result[0], "student_validation_identity_mismatch")
+        @Expect(result[1], Int64(1))
+    }
+
+    // TTR-NEG-02: a complete verifier/business failure never retries.
+    @TestCase public func ttrNeg02DoesNotRetryBusinessFailure(): Unit {
+        let result = ttrRejectedCompletionResult("business")
+        @Expect(result[0], "candidate_test_evidence_invalid")
+        @Expect(result[1], Int64(1))
+    }
+
+    // TTR-HIST-01: budget zero preserves the historical single-attempt contract.
+    @TestCase public func ttrHist01ZeroBudgetRemainsSingleAttempt(): Unit {
+        let root = "/tmp/teacher-ttr-hist-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/workspace"), recursive: true)
+            _ = teacherAtomicWrite("${root}/runtime", "runtime\n")
+            let canonical = canonicalize(Path(root)).toString()
+            let control = r6Control("GLM-5.2")
+            _ = teacherAtomicWrite("${root}/completion-control.json", control)
+            let identity = r6Identity("${canonical}/runtime", control)
+            let runner = TtrSequencedRunner(["success"])
+            let executor = StudentCompletionNonHumanEvalExecutor("${canonical}/runtime", canonical,
+                "${canonical}/workspace", "${canonical}/completion-control.json", identity,
+                executor: runner)
+            @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], executor,
+                buildTeacherAssetValidationTarget("rules", "candidate", "none", identity))[0].passed,
+                true)
+            @Expect(runner.calls, Int64(1))
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
     }
 
     // R6-T1-POS/BND: production runner receives the exact Unicode candidate projection.

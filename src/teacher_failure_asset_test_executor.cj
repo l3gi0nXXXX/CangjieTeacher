@@ -69,7 +69,8 @@ public func renderTeacherStudentCompletionControl(value: TeacherStudentCompletio
         value.generationProtocol != "completion-only-v1" || value.samplesPerCase != 1 ||
         !teacherValidationHash(value.outputSchemaHash) ||
         !teacherValidationHash(value.samplingCapabilityHash) ||
-        value.effectivePromptByteBudget < 1 || value.transportRetryBudget != 0 ||
+        value.effectivePromptByteBudget < 1 || value.transportRetryBudget < 0 ||
+        value.transportRetryBudget > 10 ||
         value.modelTimeoutSeconds < 1 || value.modelTimeoutSeconds > 3600 ||
         !teacherValidationHash(value.runtimeConfigHash) ||
         !teacherValidationHash(value.completionCommandHash)) {
@@ -715,6 +716,26 @@ private func teacherStudentClaudeExecution(raw: String, model: String,
     (teacherStudentClaudeSolution(raw, model), 0)
 }
 
+private func teacherStudentRetryableTransportFailure(result: TeacherStudentRuntimeResult,
+    raw: String): Bool {
+    if (result.timedOut || raw == "invalid_response_encoding") { return true }
+    let events = try { teacherStudentCompletionEvents(raw) }
+        catch (_: Exception) { return result.exitCode != 0 }
+    var terminalCount: Int64 = 0
+    var apiFailure = false
+    for (event in events) {
+        if (teacherValidationString(event, "type") != "result") { continue }
+        terminalCount += 1
+        let isError = try { event.get("is_error").getOrThrow().asBool().getValue() }
+            catch (_: Exception) { false }
+        if (isError && (teacherValidationString(event, "terminal_reason") == "api_error" ||
+            teacherValidationString(event, "subtype") == "api_error")) {
+            apiFailure = true
+        }
+    }
+    terminalCount == 0 || (terminalCount == 1 && apiFailure)
+}
+
 private func teacherStudentVerifierEvidence(fixture: TeacherAssetFixture,
     target: TeacherAssetValidationTarget, actual: String, exitCode: Int64): String {
     let fields = [teacherAssetFixtureHash(fixture), target.candidateProjectionHash,
@@ -731,6 +752,7 @@ public class StudentCompletionNonHumanEvalExecutor <: TeacherAssetFixtureExecuto
     private let completionControlPath: String
     private let executor: TeacherStudentRuntimeExecutor
     private let timeoutMillis: Int64
+    private let transportRetryBudget: Int64
     public init(runtimeExecutable: String, allowedRoot: String, workspaceRoot: String,
         completionControlPath: String,
         identity: TeacherValidationIdentity,
@@ -762,6 +784,7 @@ public class StudentCompletionNonHumanEvalExecutor <: TeacherAssetFixtureExecuto
         _ = renderTeacherValidationIdentity(identity); this.identity = identity
         this.executor = executor
         this.timeoutMillis = control.modelTimeoutSeconds * 1000
+        this.transportRetryBudget = control.transportRetryBudget
     }
     public func executorKind(): String { "student_completion_non_humaneval" }
     public func providerIdentityHash(): String { identity.identityHash }
@@ -793,39 +816,62 @@ public class StudentCompletionNonHumanEvalExecutor <: TeacherAssetFixtureExecuto
         if (prompt.toArray().size > control.effectivePromptByteBudget) {
             throw IllegalArgumentException("candidate_test_evidence_invalid")
         }
-        _ = teacherAtomicWrite(runRoot.join("prompt.final.md").toString(), prompt + "\n")
-        _ = teacherAtomicWrite(runRoot.join("mcp-config.json").toString(), "{\"mcpServers\":{}}\n")
-        for (name in ["bin", "tmp", "xdg-config", "xdg-cache", "claude-config"]) {
-            Directory.create(runRoot.join(name), recursive: true)
+        for (attempt in 0..=transportRetryBudget) {
+            let attemptRoot = runRoot.join("attempt-${attempt + 1}")
+            Directory.create(attemptRoot, recursive: false)
+            _ = teacherAtomicWrite(attemptRoot.join("prompt.final.md").toString(), prompt + "\n")
+            _ = teacherAtomicWrite(attemptRoot.join("mcp-config.json").toString(),
+                "{\"mcpServers\":{}}\n")
+            for (name in ["bin", "tmp", "xdg-config", "xdg-cache", "claude-config"]) {
+                Directory.create(attemptRoot.join(name), recursive: true)
+            }
+            let profile = attemptRoot.join("sandbox.sb").toString()
+            let transcriptPath = attemptRoot.join("transcript.json").toString()
+            let stderrPath = attemptRoot.join("stderr.log").toString()
+            _ = teacherAtomicWrite(profile, teacherStudentSandboxProfile(attemptRoot.toString(),
+                runtimeExecutable))
+            let command = teacherStudentCompletionCommand(attemptRoot.toString(),
+                attemptRoot.toString(), profile, runtimeExecutable, identity.modelVersion,
+                transcriptPath, stderrPath)
+            let result = executor.execute(TeacherStudentRuntimeSpec("/bin/zsh", ["-c", command],
+                attemptRoot.toString(), [("HOME", attemptRoot.toString()),
+                    ("CANGJIE_TEACHER_VALIDATION_IDENTITY", identity.identityHash)], timeoutMillis))
+            let raw = if (!result.stdout.trimAscii().isEmpty()) { result.stdout.trimAscii() }
+                else if (exists(Path(transcriptPath))) {
+                    try { teacherReadUtf8File(transcriptPath).trimAscii() }
+                    catch (_: Exception) { "invalid_response_encoding" }
+                } else { "" }
+            let retryable = teacherStudentRetryableTransportFailure(result, raw)
+            let finalAttempt = attempt == transportRetryBudget
+            if (result.timedOut) {
+                if (!finalAttempt && retryable) { continue }
+                throw IllegalArgumentException("candidate_test_evidence_invalid")
+            }
+            if (raw == "invalid_response_encoding") {
+                if (!finalAttempt && retryable) { continue }
+                throw IllegalArgumentException("invalid_response_encoding")
+            }
+            if (!teacherStudentValidationResponseWithinBudget(raw.toArray().size)) {
+                throw IllegalArgumentException("candidate_test_evidence_invalid")
+            }
+            try {
+                let (actual, effectiveExitCode) = teacherStudentClaudeExecution(raw,
+                    identity.modelVersion, result.exitCode)
+                let verifierHash = teacherStudentVerifierEvidence(fixture, target, actual,
+                    effectiveExitCode)
+                let transcript = buildTeacherStudentValidationTranscript(fixture, target, actual,
+                    verifierHash, effectiveExitCode)
+                return (effectiveExitCode, actual,
+                    renderTeacherStudentValidationTranscript(transcript))
+            } catch (e: IllegalArgumentException) {
+                if (!finalAttempt && retryable) { continue }
+                throw e
+            } catch (_: Exception) {
+                if (!finalAttempt && retryable) { continue }
+                throw IllegalArgumentException("malformed_json")
+            }
         }
-        let profile = runRoot.join("sandbox.sb").toString()
-        let transcriptPath = runRoot.join("transcript.json").toString()
-        let stderrPath = runRoot.join("stderr.log").toString()
-        _ = teacherAtomicWrite(profile, teacherStudentSandboxProfile(runRoot.toString(),
-            runtimeExecutable))
-        let command = teacherStudentCompletionCommand(runRoot.toString(), runRoot.toString(),
-            profile, runtimeExecutable, identity.modelVersion, transcriptPath, stderrPath)
-        let result = executor.execute(TeacherStudentRuntimeSpec("/bin/zsh", ["-c", command],
-            runRoot.toString(), [("HOME", runRoot.toString()),
-                ("CANGJIE_TEACHER_VALIDATION_IDENTITY", identity.identityHash)], timeoutMillis))
-        if (result.timedOut) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
-        let raw = if (!result.stdout.trimAscii().isEmpty()) { result.stdout.trimAscii() }
-            else if (exists(Path(transcriptPath))) { teacherReadUtf8File(transcriptPath).trimAscii() }
-            else { "" }
-        if (raw == "invalid_response_encoding") { throw IllegalArgumentException("invalid_response_encoding") }
-        if (!teacherStudentValidationResponseWithinBudget(raw.toArray().size)) {
-            throw IllegalArgumentException("candidate_test_evidence_invalid")
-        }
-        try {
-            let (actual, effectiveExitCode) = teacherStudentClaudeExecution(raw,
-                identity.modelVersion, result.exitCode)
-            let verifierHash = teacherStudentVerifierEvidence(fixture, target, actual,
-                effectiveExitCode)
-            let transcript = buildTeacherStudentValidationTranscript(fixture, target, actual,
-                verifierHash, effectiveExitCode)
-            (effectiveExitCode, actual, renderTeacherStudentValidationTranscript(transcript))
-        } catch (e: IllegalArgumentException) { throw e }
-        catch (_: Exception) { throw IllegalArgumentException("malformed_json") }
+        throw IllegalArgumentException("candidate_test_evidence_invalid")
     }
 }
 
