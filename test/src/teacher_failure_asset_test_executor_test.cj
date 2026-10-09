@@ -238,6 +238,11 @@ public class TeacherFailureAssetTestExecutorTest {
     @TestCase public func r6T1IdentityAndTranscriptContract(): Unit {
         // Frozen against CKB ckbStudentCompletionCommandHash("GLM-5.2").
         @Expect(teacherStudentCompletionCommandHash("GLM-5.2"),
+            "sha256:74dbc82f34b1844efa9819d56b4707ead4cf93e37a34d5841fff79dee828cf1a")
+        let guardedCommand = teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME",
+            "/CKB/PROFILE", "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
+        @Expect(guardedCommand.contains("CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1"), true)
+        @Expect("sha256:${teacherStableHash(guardedCommand.replace(" CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1", ""))}",
             "sha256:bdc79eb008b91b805475cf28cda90445f879dbf00d28e61cbfa040ef674a8a93")
         @Expect(teacherStudentCompletionCommand("/CKB/GROUP", "/CKB/HOME", "/CKB/PROFILE",
             "/CKB/RUNTIME", "GLM-5.2", "/CKB/TRANSCRIPT", "/CKB/STDERR")
@@ -472,6 +477,15 @@ public class TeacherFailureAssetTestExecutorTest {
                 "${canonical}/workspace-qualified-model", "${canonical}/completion-control.json",
                 identity, executor: qualifiedRunner)
             @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], qualifiedExecutor,
+                target)[0].passed, true)
+
+            Directory.create(Path("${root}/workspace-canonical-model"), recursive: true)
+            let canonicalRunner = R6StudentVerifierRunner()
+            canonicalRunner.textAssistantModel = "GLM-5.2"
+            let canonicalExecutor = StudentCompletionNonHumanEvalExecutor(runtime, canonical,
+                "${canonical}/workspace-canonical-model", "${canonical}/completion-control.json",
+                identity, executor: canonicalRunner)
+            @Expect(executeTeacherAssetFixtureBundle([s2Fixtures()[0]], canonicalExecutor,
                 target)[0].passed, true)
 
             var expandedProjection = "# Student Rules\n\n中文🙂\n"

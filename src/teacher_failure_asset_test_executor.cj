@@ -171,7 +171,7 @@ public func teacherStudentCompletionCommand(groupRoot: String, runtimeHome: Stri
         " CLAUDE_CONFIG_DIR=" + teacherStudentShellQuote("${runtimeHome}/claude-config") +
         " ANTHROPIC_AUTH_TOKEN=\"$GLM_API_KEY\" ANTHROPIC_BASE_URL=\"$GLM_BASE_URL\"" +
         " ANTHROPIC_MODEL=" + teacherStudentShellQuote(model) +
-        " ANTHROPIC_MAX_RETRIES=0 CLAUDE_CODE_MAX_RETRIES=0 CLAUDE_CODE_DISABLE_THINKING=1" +
+        " ANTHROPIC_MAX_RETRIES=0 CLAUDE_CODE_MAX_RETRIES=0 CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1 CLAUDE_CODE_DISABLE_THINKING=1" +
         " CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1 DISABLE_INTERLEAVED_THINKING=1" +
         " CLAUDE_CODE_EFFORT_LEVEL=low CLAUDE_CODE_MAX_OUTPUT_TOKENS=65536 MAX_THINKING_TOKENS=1024" +
         " CLAUDE_CODE_EXTRA_BODY='{\"metadata\":{},\"thinking\":{\"type\":\"disabled\"}}' sandbox-exec -f " +
@@ -640,7 +640,7 @@ private func teacherStudentTerminalTextSolution(events: ArrayList<JsonObject>,
 
 private func teacherStudentAssistantModelMatches(observed: String, expected: String): Bool {
     let canonical = expected.toAsciiLower()
-    observed == canonical || (canonical == "glm-5.2" && observed == "openai/glm-5.2")
+    observed == expected || observed == canonical || (canonical == "glm-5.2" && observed == "openai/glm-5.2")
 }
 
 private func teacherStudentClaudeSolution(raw: String, model: String): String {
