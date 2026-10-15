@@ -106,6 +106,52 @@ private func prepareFailureRoot(tag: String): (String, String, String) {
 
 @Test
 public class TeacherFailureProviderClassifierTest {
+    // SCHEMA-01/02: send the complete contract and continue rejecting invented aliases.
+    @TestCase public func r7Schema01PromptListsEverySealedClassificationTuple(): Unit {
+        for ((gap, knowledge, skill, rules, reason) in [
+                ("knowledge_gap", true, false, false, "missing_versioned_fact"),
+                ("procedure_gap", false, true, false, "missing_reusable_procedure"),
+                ("rules_gap", false, false, true, "missing_global_invariant"),
+                ("knowledge_procedure_gap", true, true, false, "multiple_reusable_gaps"),
+                ("knowledge_rules_gap", true, false, true, "multiple_reusable_gaps"),
+                ("procedure_rules_gap", false, true, true, "multiple_reusable_gaps"),
+                ("all_assets_gap", true, true, true, "multiple_reusable_gaps"),
+                ("none", false, false, false, "no_reusable_gap"),
+                ("reasoning_error", false, false, false, "reasoning_only"),
+                ("translation_defect", false, false, false, "translation_defect_only"),
+                ("infrastructure_failure", false, false, false, "infrastructure_only")]) {
+            let fixture = prepareFailureRoot("r7-schema-tuple")
+            try {
+                let classification = "{\"gapKind\":\"${gap}\",\"knowledgeEligible\":${knowledge}," +
+                    "\"skillEligible\":${skill},\"rulesEligible\":${rules}," +
+                    "\"classificationReasonCode\":\"${reason}\"}"
+                let provider = FailureProviderFake(classification: classification)
+                let result = executeTeacherFailureClaudeClassifier(
+                    ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                    claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+                @Expect(result.ok, true); @Expect(provider.calls, 1)
+                let prompt = provider.observedArgs[1]
+                @Expect(prompt.contains("\"additionalProperties\":false"), true)
+                for (field in ["gapKind", "knowledgeEligible", "skillEligible", "rulesEligible", "classificationReasonCode"]) {
+                    @Expect(prompt.contains("\"${field}\""), true)
+                }
+                @Expect(prompt.contains("\"${gap}\""), true)
+                @Expect(prompt.contains("${gap} => (${knowledge},${skill},${rules}) / ${reason}"), true)
+            } finally { remove(Path(fixture[0]), recursive: true) }
+        }
+        let invalid = prepareFailureRoot("r7-schema-invalid-alias")
+        try {
+            let provider = FailureProviderFake(classification:
+                "{\"gapKind\":\"procedure_and_rules_gap\",\"knowledgeEligible\":false," +
+                "\"skillEligible\":true,\"rulesEligible\":true,\"classificationReasonCode\":\"multiple_reusable_gaps\"}")
+            let result = executeTeacherFailureClaudeClassifier(
+                ["--request", invalid[1], "--output", invalid[2]], executor: provider,
+                claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+            @Expect(result.ok, false); @Expect(result.diagnostic, "response_contract_invalid")
+            @Expect(provider.calls, 2); @Expect(exists(Path(invalid[2])), false)
+        } finally { remove(Path(invalid[0]), recursive: true) }
+    }
+
     // MCASE-01: the frozen runtime uses the same upper-case name in every frame.
     @TestCase public func r7Model01CanonicalAssistantSpellingsKeepExactIdentity(): Unit {
         for (model in ["GLM-5.2", "glm-5.2", "gLm-5.2"]) {

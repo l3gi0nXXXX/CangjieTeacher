@@ -93,6 +93,17 @@ public func executeTeacherFailureClaudeClassifier(args: Array<String>,
         result.diagnostic = e.message; return result
     }
     let workspace = canonicalize(Path(request).parent).toString()
+    let decisions = "knowledge_gap => (true,false,false) / missing_versioned_fact\n" +
+        "procedure_gap => (false,true,false) / missing_reusable_procedure\n" +
+        "rules_gap => (false,false,true) / missing_global_invariant\n" +
+        "knowledge_procedure_gap => (true,true,false) / multiple_reusable_gaps\n" +
+        "knowledge_rules_gap => (true,false,true) / multiple_reusable_gaps\n" +
+        "procedure_rules_gap => (false,true,true) / multiple_reusable_gaps\n" +
+        "all_assets_gap => (true,true,true) / multiple_reusable_gaps\n" +
+        "none => (false,false,false) / no_reusable_gap\n" +
+        "reasoning_error => (false,false,false) / reasoning_only\n" +
+        "translation_defect => (false,false,false) / translation_defect_only\n" +
+        "infrastructure_failure => (false,false,false) / infrastructure_only\n"
     let prompt = "Classify this sanitized Cangjie Student failure. Return exactly one compact raw JSON object " +
         "with only gapKind, knowledgeEligible, skillEligible, rulesEligible, and classificationReasonCode. " +
         "Do not emit reasoning, prose, Markdown, code fences, or leading/trailing text. " +
@@ -103,6 +114,9 @@ public func executeTeacherFailureClaudeClassifier(args: Array<String>,
         "timeout, protocol, runner, or environment failures. Classify the root cause, not a surfaced compiler symptom. " +
         "A fact already supplied by the authority is not missing knowledge. If the supplied syntax fact is known and " +
         "the failure violates an evaluator-owned completion-only boundary, use rules_gap/missing_global_invariant only. " +
+        "Use the exact field names and enum tokens in this output schema; do not invent aliases:\n" +
+        failureClaudeSchema() + "\nLegal decisions: gapKind => " +
+        "(knowledgeEligible,skillEligible,rulesEligible) / classificationReasonCode:\n" + decisions +
         "Never reveal case identifiers, hidden tests, reference " +
         "solutions, credentials, or local paths. Request:\n" + raw.trimAscii()
     var structuredAttempt: Int64 = 0
