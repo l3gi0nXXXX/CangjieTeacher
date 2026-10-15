@@ -106,6 +106,66 @@ private func prepareFailureRoot(tag: String): (String, String, String) {
 
 @Test
 public class TeacherFailureProviderClassifierTest {
+    // MCASE-01: the frozen runtime uses the same upper-case name in every frame.
+    @TestCase public func r7Model01CanonicalAssistantSpellingsKeepExactIdentity(): Unit {
+        for (model in ["GLM-5.2", "glm-5.2", "gLm-5.2"]) {
+            let fixture = prepareFailureRoot("r7-model-positive")
+            try {
+                let provider = R7FailureTextStreamFake(r7FailureTextStream(model))
+                let result = executeTeacherFailureClaudeClassifier(
+                    ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                    claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+                @Expect(result.ok, true); @Expect(result.diagnostic, "ok")
+                @Expect(provider.calls, 1)
+                if (result.ok) {
+                    let parsed = parseTeacherFailureAssetClassifierResponse(
+                        teacherReadUtf8File(fixture[2]).trimAscii())
+                    @Expect(parsed.gapKind, "rules_gap")
+                    @Expect(parsed.failureEvidenceHash,
+                        "f08453591302a46c4acc04c43d9bdf456679fae27b354bbca7ebecb194c1e773")
+                }
+            } finally { remove(Path(fixture[0]), recursive: true) }
+        }
+    }
+
+    // MCASE-02: ASCII case is the only normalization, not an alias or prefix match.
+    @TestCase public func r7Model02OtherNamesWhitespaceAndUnicodeFailClosed(): Unit {
+        let longName = StringBuilder()
+        for (_ in 0..4096) { longName.append("中文🙂") }
+        for (model in ["", "GLM-5.1", " GLM-5.2", "GLM-5.2 ", "GLM-5.2\n",
+                "GLM-5.2-extra", "GLM-5.2中文🙂", "GŁM-5.2", longName.toString()]) {
+            let fixture = prepareFailureRoot("r7-model-negative")
+            try {
+                let provider = R7FailureTextStreamFake(r7FailureTextStream(model))
+                let result = executeTeacherFailureClaudeClassifier(
+                    ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                    claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+                @Expect(result.ok, false)
+                @Expect(result.diagnostic, "provider_identity_mismatch")
+                @Expect(provider.calls, 1); @Expect(exists(Path(fixture[2])), false)
+            } finally { remove(Path(fixture[0]), recursive: true) }
+        }
+    }
+
+    // MCASE-03/04: canonical text names cannot bypass other protocol gates.
+    @TestCase public func r7Model03OtherIdentityAndProtocolGatesRemainClosed(): Unit {
+        for ((mode, diagnostic) in [("wrong_init", "observed_model_mismatch"),
+                ("wrong_usage", "observed_model_mismatch"), ("tool", "provider_identity_mismatch"),
+                ("duplicate_text", "provider_identity_mismatch"), ("missing_init", "missing_init"),
+                ("malformed_json", "malformed_terminal_json"),
+                ("invalid_encoding", "invalid_response_encoding")]) {
+            let fixture = prepareFailureRoot("r7-model-protocol")
+            try {
+                let provider = R7FailureTextStreamFake(r7FailureTextStream("GLM-5.2", mode: mode))
+                let result = executeTeacherFailureClaudeClassifier(
+                    ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                    claudeExecutable: "/fake/claude", timeoutMillis: 1000)
+                @Expect(result.ok, false); @Expect(result.diagnostic, diagnostic)
+                @Expect(provider.calls, 1); @Expect(exists(Path(fixture[2])), false)
+            } finally { remove(Path(fixture[0]), recursive: true) }
+        }
+    }
+
     // CSR-UT-01 / CSR-POS-01 / CSR-NEG-01: retry only a structurally valid JSON
     // object whose eligibility/reason tuple violates the sealed classification contract.
     @TestCase public func claudeAdapterBoundsStructuredContractRetry(): Unit {
@@ -492,4 +552,34 @@ public class TeacherFailureProviderClassifierTest {
             }
         }
     }
+}
+
+private class R7FailureTextStreamFake <: TeacherCommandExecutor {
+    private let stream: String
+    public var calls: Int64 = 0
+    public init(stream: String) { this.stream = stream }
+    public func execute(_: TeacherCommandSpec): TeacherProcessResult {
+        calls += 1
+        TeacherProcessResult(0, stream)
+    }
+}
+
+private func r7FailureStreamEscape(value: String): String {
+    value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+        .replace("\r", "\\r").replace("\t", "\\t")
+}
+
+private func r7FailureTextStream(model: String, mode!: String = "ok"): String {
+    if (mode == "malformed_json") { return "{" }
+    if (mode == "invalid_encoding") { return "invalid_response_encoding" }
+    let initModel = if (mode == "wrong_init") { "GLM-5.1" } else { "GLM-5.2" }
+    let usageModel = if (mode == "wrong_usage") { "GLM-5.1" } else { "GLM-5.2" }
+    let payload = r7FailureStreamEscape(failureRulesJson())
+    let initEvent = "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"${initModel}\"}\n"
+    let thinking = "{\"type\":\"assistant\",\"message\":{\"model\":\"GLM-5.2\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"review public syntax 中文🙂\"}]}}\n"
+    let tool = if (mode == "tool") { "{\"type\":\"tool_use\"}," } else { "" }
+    let text = "{\"type\":\"assistant\",\"message\":{\"model\":\"${r7FailureStreamEscape(model)}\",\"content\":[${tool}{\"type\":\"text\",\"text\":\"${payload}\"}]}}\n"
+    let terminal = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"modelUsage\":{\"${usageModel}\":{}},\"result\":\"${payload}\"}\n"
+    (if (mode == "missing_init") { "" } else { initEvent }) + thinking + text +
+        (if (mode == "duplicate_text") { text } else { "" }) + terminal
 }

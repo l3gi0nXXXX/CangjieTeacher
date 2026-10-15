@@ -259,7 +259,7 @@ private func failureClaudeTerminal(raw: String): String {
             case Some(value) => value.toString()
             case None =>
                 if (toolEvents != 0 || initCount != 1 || observedModel != FAILURE_CLAUDE_MODEL ||
-                    textCount != 1 || textModel != FAILURE_CLAUDE_MODEL.toAsciiLower()) {
+                    textCount != 1 || textModel.toAsciiLower() != FAILURE_CLAUDE_MODEL.toAsciiLower()) {
                     throw IllegalArgumentException("provider_identity_mismatch")
                 }
                 let payload = failureClaudeString(object, "result")
