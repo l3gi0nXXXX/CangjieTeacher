@@ -99,7 +99,11 @@ private func teacherProtectedArtifactSimilarWithWindowMode(material: String,
     if (normalizedMaterial.contains(normalizedArtifact)) { return true }
 
     if (artifactTokens.size == 1 && normalizedArtifact.split(" ").size > 1) { return false }
-    if (artifactTokens.size >= 4) {
+    // Three complete distinctive tokens can bridge separate assets even when
+    // their character grams are not adjacent. Preserve that combination
+    // protection while keeping the legacy single-text audit unchanged.
+    let minimumTokens: Int64 = if (localWindow) { 3 } else { 4 }
+    if (artifactTokens.size >= minimumTokens) {
         var shared: Int64 = 0
         for (token in artifactTokens) { if (normalizedMaterial.contains(token)) { shared += 1 } }
         if (shared * 100 >= artifactTokens.size * 80) { return true }
@@ -142,10 +146,8 @@ public func teacherProtectedArtifactSimilar(material: String, protectedArtifact:
 public func auditCombinedTextAgainstProtectedArtifacts(lanes: Array<String>,
     protectedArtifacts: Array<String>): LeakageAuditResult {
     let violations = ArrayList<String>()
-    for (lane in lanes) {
-        let laneAudit = auditTextAgainstProtectedArtifacts(lane, protectedArtifacts)
-        for (violation in laneAudit.violations) { violations.add(violation) }
-    }
+    // A lane may contain many unrelated assets. The joined local-span check
+    // covers each lane and its boundaries without pooling scattered grams.
     let combined = teacherJoin(lanes, "\n")
     for (artifact in protectedArtifacts) {
         if (teacherProtectedArtifactSimilarWithWindowMode(combined, artifact, true)) {
