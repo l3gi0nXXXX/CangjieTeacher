@@ -169,6 +169,16 @@ private func r6RulesOnlyClassification(): String {
         false, false, true, "missing_global_invariant", teacherStableHash(evidence)))
 }
 
+private func r6KnowledgeOnlyClassification(): String {
+    let evidence = "{\"schemaVersion\":\"teacher-failure-asset-classification-v2\"," +
+        "\"failureEvidenceHash\":\"${S5_ALL_FAILURE_HASH}\",\"gapKind\":\"knowledge_gap\"," +
+        "\"knowledgeEligible\":true,\"skillEligible\":false,\"rulesEligible\":false," +
+        "\"classificationReasonCode\":\"missing_versioned_fact\"}"
+    renderTeacherFailureAssetClassifierResponse(TeacherFailureAssetClassification(
+        "teacher-failure-asset-classification-v2", S5_ALL_FAILURE_HASH, "knowledge_gap",
+        true, false, false, "missing_versioned_fact", teacherStableHash(evidence)))
+}
+
 private func r6WriteFailureProposalsWithoutProtectedText(root: String): Unit {
     for ((path, lane, title, content, trigger, scope, priority) in [
         ("proposal-rules.json", "rules", "Preserve complete text units",
@@ -301,6 +311,84 @@ private func r6RevalidateArgs(root: String, fixtureHash!: String = "",
 
 @Test
 public class TeacherFailureAssetsE2ETest {
+    @TestCase public func knowledgeOnlyCandidateApprovalBindsFrozenReferenceAndControls(): Unit {
+        let root = "/tmp/teacher-knowledge-approval-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            s5PrepareAll(root); r6PrepareRealFixtures(root); r6PrepareRuntimeContracts(root)
+            r6PrepareOpaqueProtectedRoot(root)
+            let classification = r6KnowledgeOnlyClassification()
+            r6WriteExecutable("${root}/classifier-a", r6FixedAdapterScript(classification))
+            r6WriteExecutable("${root}/classifier-b", r6FixedAdapterScript(classification,
+                expectedProviderRuntime: canonicalize(Path("${root}/runtime")).toString()))
+            r6WriteExecutable("${root}/generator", r6GeneratorScript(root))
+            @Expect(cangjieTeacherCliMain(r6RealFailureArgs(root)), Int64(0))
+            let candidateRoot = "${root}/exports/real-failure-r6"
+            let candidate = parseTeacherContextCandidateSetDirectoryV2(root, candidateRoot,
+                baseContextRoot: "${root}/base-context")
+            @Expect(candidate.validationLevel, "student_validated")
+            @Expect(!candidate.rules.eligible && !candidate.skills.eligible && candidate.knowledge.eligible, true)
+            @Expect(Directory.readFrom(Path("${root}/adapter-workspace/student-failure-real-failure-r6")).size, 0)
+            let output = "${root}/review/knowledge.json"
+            @Expect(cangjieTeacherCliMain(r6ApprovalArgs(root, candidateRoot,
+                candidate.candidateSetHash, "${root}/base-context", output)), Int64(0))
+            if (exists(Path(output))) {
+                @Expect(validateTeacherContextApprovalV2(teacherReadUtf8File(output).trimAscii(),
+                    candidate), "approve")
+            }
+
+            File.writeTo(Path("${root}/invalid-identity.json"), [UInt8(0), UInt8(255)])
+            let invalidOutput = "${root}/review/invalid-identity.json"
+            let invalidArgs = r6ApprovalArgs(root, candidateRoot, candidate.candidateSetHash,
+                "${root}/base-context", invalidOutput)
+            for (i in 0..invalidArgs.size - 1) {
+                if (invalidArgs[i] == "--validation-identity") {
+                    invalidArgs[i + 1] = "${root}/invalid-identity.json"
+                }
+            }
+            @Expect(cangjieTeacherCliMain(invalidArgs), Int64(1))
+            @Expect(exists(Path(invalidOutput)), false)
+
+            _ = teacherAtomicWrite("${root}/fixture/protected-root/new-sentinel.txt", "新增保护🙂 independent sentinel 627184")
+            let changedOutput = "${root}/review/changed-closure.json"
+            @Expect(cangjieTeacherCliMain(r6ApprovalArgs(root, candidateRoot,
+                candidate.candidateSetHash, "${root}/base-context", changedOutput)), Int64(1))
+            @Expect(exists(Path(changedOutput)), false)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
+    @TestCase public func executionLaneApprovalRejectsDifferentSealedIdentity(): Unit {
+        let root = "/tmp/teacher-execution-approval-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            s5PrepareAll(root); r6PrepareRealFixtures(root); r6PrepareRuntimeContracts(root)
+            r6WriteFailureProposalsWithoutProtectedText(root); r6PrepareOpaqueProtectedRoot(root)
+            let classification = teacherReadUtf8File("${root}/fixture/classification-a.json").trimAscii()
+            r6WriteExecutable("${root}/classifier-a", r6FixedAdapterScript(classification))
+            r6WriteExecutable("${root}/classifier-b", r6FixedAdapterScript(classification,
+                expectedProviderRuntime: canonicalize(Path("${root}/runtime")).toString()))
+            r6WriteExecutable("${root}/generator", r6GeneratorScript(root))
+            @Expect(cangjieTeacherCliMain(r6RealFailureArgs(root)), Int64(0))
+            let candidateRoot = "${root}/exports/real-failure-r6"
+            let candidate = parseTeacherContextCandidateSetDirectoryV2(root, candidateRoot,
+                baseContextRoot: "${root}/base-context")
+            @Expect(candidate.rules.eligible && candidate.skills.eligible, true)
+            @Expect(cangjieTeacherCliMain(r6ApprovalArgs(root, candidateRoot,
+                candidate.candidateSetHash, "${root}/base-context", "${root}/review/correct.json")), Int64(0))
+            let old = parseTeacherValidationIdentity(teacherReadUtf8File("${root}/validation-identity.json"))
+            let different = sealTeacherValidationIdentity(old.provider, old.modelVersion,
+                "claude-code-2.1.1", old.runtimeExecutableHash, old.completionControlHash,
+                old.providerPromptCapabilityHash)
+            _ = teacherAtomicWrite("${root}/different-identity.json", renderTeacherValidationIdentity(different))
+            let output = "${root}/review/different.json"
+            let args = r6ApprovalArgs(root, candidateRoot, candidate.candidateSetHash,
+                "${root}/base-context", output)
+            for (i in 0..args.size - 1) {
+                if (args[i] == "--validation-identity") { args[i + 1] = "${root}/different-identity.json" }
+            }
+            @Expect(cangjieTeacherCliMain(args), Int64(1))
+            @Expect(exists(Path(output)), false)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+
     // S5 gap matrix:
     // POS/E2E-03: canonical CLI input -> three builders -> fixture executor/knowledge adapter ->
     // combination audit -> atomic immutable export -> independent approval.

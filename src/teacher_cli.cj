@@ -216,6 +216,11 @@ private func teacherCliCreateAdapterWorkspace(options: TeacherCliOptions,
 
 private func teacherCliCandidateIdentityMatches(candidate: TeacherContextCandidateSetV2,
     identity: TeacherValidationIdentity): Bool {
+    // Knowledge-only updates use their frozen atom evidence. Inherited
+    // rules/skills have no new Student execution identity to compare.
+    if (!candidate.rules.eligible && !candidate.skills.eligible) {
+        return candidate.knowledge.eligible
+    }
     var found = false
     for (lane in [candidate.rules, candidate.skills]) {
         if (!lane.eligible) { continue }
