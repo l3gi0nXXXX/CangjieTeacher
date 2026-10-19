@@ -60,8 +60,9 @@ private func combineClassification(hash: String): TeacherFailureAssetClassificat
         "missing_global_invariant", ""))
 }
 
-private func combinePrepare(root: String): (TeacherContextBaseStateV2, TeacherContextSourceClosure) {
-    teacherCopyTree("fixtures/failure_assets_e2e/base-context", "${root}/base-context")
+private func combinePrepare(root: String,
+    baseFixture!: String = "fixtures/failure_assets_e2e/base-context"): (TeacherContextBaseStateV2, TeacherContextSourceClosure) {
+    teacherCopyTree(baseFixture, "${root}/base-context")
     let knowledgeCandidateHash = "sha256:${String(Array<Rune>(64, repeat: r'5'))}"
     _ = teacherAtomicWrite("${root}/base-context/knowledge-reference.json",
         teacherReadUtf8File("${root}/base-context/knowledge-reference.json").replace(
@@ -173,7 +174,7 @@ private func combineSibling(root: String, base: TeacherContextBaseStateV2,
     let bound = bindTeacherContextSourceClosureToBase(closure, base.closureBindings)
     let candidate = sealTeacherContextCandidateSetV2("sibling-${index}", base.compositeHash,
         "student_validated", "sha256:${String(Array<Rune>(64, repeat: r'a'))}", bound,
-        rules, skills, knowledge, base.knowledgeVersion)
+        rules, skills, knowledge, base.knowledgeVersion, skillProjectionPolicy: base.skillProjectionPolicy)
     _ = exportTeacherContextCandidateSetV2(candidate, root, "${root}/exports",
         baseContextRoot: "${root}/base-context")
     "${root}/exports/sibling-${index}"
@@ -240,6 +241,31 @@ public class TeacherContextCandidateCombineTest {
 
     // TRCU-POS-01: candidate delta parsing accepts a seventeenth Rule while the
     // independent source-export fan-in cap remains unchanged.
+    @TestCase public func sp07CombineAndRevalidateInheritProjectedBasePolicy(): Unit {
+        let root="/tmp/teacher-combine-projection-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path(root),recursive:true)
+            let prepared=combinePrepare(root,baseFixture:"fixtures/skill_projection/base-context-v3")
+            let base=prepared[0]
+            let sources=[combineSibling(root,base,prepared[1],1,CombineStudentExecutor()),
+                combineSibling(root,base,prepared[1],2,CombineStudentExecutor())]
+            let combined=combineTeacherContextCandidateSetsV2(TeacherContextCandidateCombineRequestV2(
+                root,sources,"${root}/base-context",prepared[1],combineFixtures(),
+                CombineStudentExecutor(),"projected-combined","${root}/exports"))
+            @Expect(combined.skillProjectionPolicy,"id-title-applicability-procedure-v1")
+            @Expect(combined.skills.visibleContent,base.skillsVisible)
+            @Expect(combined.skills.hash,base.skillsHash)
+            let revalidated=revalidateTeacherContextCandidateSetV2(TeacherContextCandidateCombineRequestV2(
+                root,["${root}/exports/projected-combined"],"${root}/base-context",prepared[1],
+                combineFixtures(),CombineStudentExecutor(),"projected-revalidated","${root}/exports"))
+            @Expect(revalidated.skillProjectionPolicy,combined.skillProjectionPolicy)
+            @Expect(revalidated.skills.hash,base.skillsHash)
+            let loaded=parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/projected-revalidated",baseContextRoot:"${root}/base-context")
+            @Expect(loaded.candidateSetHash,revalidated.candidateSetHash)
+        } finally { try { remove(Path(root),recursive:true) } catch (_:Exception) {} }
+    }
+
     @TestCase public func combinesAndReloadsSeventeenRuleDeltas(): Unit {
         let root = "/tmp/teacher-combine-seventeen-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
         try {

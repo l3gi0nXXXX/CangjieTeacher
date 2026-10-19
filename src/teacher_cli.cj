@@ -73,6 +73,7 @@ public class TeacherCliOptions {
     public var skillAssetId = ""
     public var skillOperation = "add"
     public var skillExpectedOldHash = ""
+    public var skillProjectionPolicy = ""
     public init() {}
 }
 
@@ -155,6 +156,11 @@ public func parseTeacherCliOptions(args: Array<String>): TeacherCliOptions {
             case "--skill-asset-id" => out.skillAssetId = value
             case "--skill-operation" => out.skillOperation = value
             case "--skill-expected-old-hash" => out.skillExpectedOldHash = value
+            case "--skill-projection-policy" =>
+                if (!teacherSkillProjectionPolicyValid(value)) {
+                    throw IllegalArgumentException("skill_projection_policy_invalid")
+                }
+                out.skillProjectionPolicy = value
             case _ => throw IllegalArgumentException("unknown_cli_option")
         }
         i += 2
@@ -271,7 +277,8 @@ private func runTeacherContextSeedBuild(options: TeacherCliOptions): Int64 {
             TeacherCliFixtureExecutor(fixtureRoot), knowledgeRequest,
             ScaffoldTeacherFailureKnowledgeAdapter(TeacherCliScaffoldAtomExecutor()),
             options.runId, "scaffold-seed-rule", "synthetic-rune-boundary",
-            "scaffold-seed-skill", options.allowedRoot, options.outputRoot))
+            "scaffold-seed-skill", options.allowedRoot, options.outputRoot,
+            skillProjectionPolicy: options.skillProjectionPolicy))
         println(renderTeacherFailureAssetsBuildOutput(candidate.candidateSetId,
             candidate.candidateSetHash, options.json))
         return 0
@@ -308,7 +315,8 @@ private func runTeacherContextSeedBuild(options: TeacherCliOptions): Int64 {
             TeacherFailureKnowledgeRequest("frozen-independent-knowledge", "", "", reference,
                 "", closure.protectedArtifacts), FrozenTeacherFailureKnowledgeAdapter(),
             options.runId, "real-seed-rule", "independent-general-rule",
-            "real-seed-skill", options.allowedRoot, options.outputRoot))
+            "real-seed-skill", options.allowedRoot, options.outputRoot,
+            skillProjectionPolicy: options.skillProjectionPolicy))
         println(renderTeacherFailureAssetsBuildOutput(candidate.candidateSetId,
             candidate.candidateSetHash, options.json, candidate.validationLevel,
             "rules,skills,knowledge"))
@@ -575,7 +583,7 @@ private func runTeacherScaffoldFailureAssetsBuild(options: TeacherCliOptions): I
         options.runId, "scaffold-rule-${first.classificationEvidenceHash}",
         "synthetic-rune-boundary", "scaffold-skill-${first.classificationEvidenceHash}",
         "add", "", "add", "",
-        options.allowedRoot, options.outputRoot)
+        options.allowedRoot, options.outputRoot, skillProjectionPolicy: options.skillProjectionPolicy)
     let built = buildTeacherFailureAssets(request)
     let candidate = match (built.candidateSetV2) {
         case Some(value) => value
@@ -683,7 +691,7 @@ private func runTeacherRealFailureAssetsBuild(options: TeacherCliOptions): Int64
         options.runId, ruleId, "failure-derived-general-rule", skillId,
         options.ruleOperation, options.ruleExpectedOldHash,
         options.skillOperation, options.skillExpectedOldHash,
-        options.allowedRoot, options.outputRoot)
+        options.allowedRoot, options.outputRoot, skillProjectionPolicy: options.skillProjectionPolicy)
     let built = buildTeacherFailureAssets(request)
     let candidate = match (built.candidateSetV2) {
         case Some(value) => value

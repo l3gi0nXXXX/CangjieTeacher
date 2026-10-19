@@ -41,6 +41,7 @@ public class TeacherContextCandidateSetV2 {
     public let assetInventoryHash: String
     public let combinationAuditHash: String
     public let candidateSetHash: String
+    public let skillProjectionPolicy: String
     public let auditFiles: Array<TeacherArtifactFile>
     init(candidateSetId: String, baseCompositeHash: String, validationLevel: String,
         sourceEvidenceManifestHash: String, classificationManifestHash: String,
@@ -48,7 +49,7 @@ public class TeacherContextCandidateSetV2 {
         skills: TeacherContextLaneV2, knowledge: TeacherContextLaneV2,
         knowledgeTargetVersion: String, assetInventoryHash: String,
         combinationAuditHash: String, candidateSetHash: String,
-        auditFiles: Array<TeacherArtifactFile>) {
+        auditFiles: Array<TeacherArtifactFile>, skillProjectionPolicy!: String = "full-skill-v1") {
         this.candidateSetId = candidateSetId; this.baseCompositeHash = baseCompositeHash
         this.validationLevel = validationLevel; this.sourceEvidenceManifestHash = sourceEvidenceManifestHash
         this.classificationManifestHash = classificationManifestHash
@@ -56,7 +57,7 @@ public class TeacherContextCandidateSetV2 {
         this.rules = rules; this.skills = skills; this.knowledge = knowledge
         this.knowledgeTargetVersion = knowledgeTargetVersion; this.assetInventoryHash = assetInventoryHash
         this.combinationAuditHash = combinationAuditHash; this.candidateSetHash = candidateSetHash
-        this.auditFiles = auditFiles
+        this.auditFiles = auditFiles; this.skillProjectionPolicy = skillProjectionPolicy
     }
 }
 
@@ -165,7 +166,12 @@ private func teacherV2SafeVersion(value: String): Bool {
 }
 
 private func teacherV2ManifestEvidence(value: TeacherContextCandidateSetV2): String {
-    "{\"schemaVersion\":\"teacher-student-context-candidate-set-v2\"," +
+    let schema = if (value.skillProjectionPolicy == "full-skill-v1") {
+        "teacher-student-context-candidate-set-v2"
+    } else { "teacher-student-context-candidate-set-v3" }
+    let policy = if (value.skillProjectionPolicy == "full-skill-v1") { "" }
+        else { ",\"skillProjectionPolicy\":\"${value.skillProjectionPolicy}\"" }
+    "{\"schemaVersion\":\"${schema}\"," +
         "\"candidateSetId\":\"${value.candidateSetId}\",\"baseCompositeHash\":\"${value.baseCompositeHash}\"," +
         "\"validationLevel\":\"${value.validationLevel}\",\"sourceEvidenceManifestHash\":\"${value.sourceEvidenceManifestHash}\"," +
         "\"classificationManifestHash\":\"${value.classificationManifestHash}\",\"sourceClosureHash\":\"${value.sourceClosureHash}\"," +
@@ -176,7 +182,7 @@ private func teacherV2ManifestEvidence(value: TeacherContextCandidateSetV2): Str
         "\"skillAssetLineage\":\"${value.skills.lineage}\",\"knowledgeEligible\":${value.knowledge.eligible}," +
         "\"knowledgeCandidateHash\":\"${value.knowledge.hash}\",\"knowledgeTreeHash\":\"${value.knowledge.treeHash}\"," +
         "\"knowledgeTargetVersion\":\"${teacherV2Escape(value.knowledgeTargetVersion)}\",\"knowledgeAssetLineage\":\"${value.knowledge.lineage}\"," +
-        "\"assetInventoryHash\":\"${value.assetInventoryHash}\",\"combinationAuditHash\":\"${value.combinationAuditHash}\"}"
+        "\"assetInventoryHash\":\"${value.assetInventoryHash}\",\"combinationAuditHash\":\"${value.combinationAuditHash}\"${policy}}"
 }
 
 private func teacherV2CombinationHash(rules: TeacherContextLaneV2, skills: TeacherContextLaneV2,
@@ -193,8 +199,9 @@ private func teacherSealContextCandidateSetV2(candidateSetId: String, baseCompos
     validationLevel: String, sourceEvidenceManifestHash: String, classificationManifestHash: String,
     sourceClosureHash: String, protectedClosureHash: String, rules: TeacherContextLaneV2,
     skills: TeacherContextLaneV2, knowledge: TeacherContextLaneV2,
-    knowledgeTargetVersion: String, auditFiles: Array<TeacherArtifactFile>): TeacherContextCandidateSetV2 {
-    if (!teacherArtifactSafeComponent(candidateSetId) ||
+    knowledgeTargetVersion: String, auditFiles: Array<TeacherArtifactFile>,
+    skillProjectionPolicy!: String = "full-skill-v1"): TeacherContextCandidateSetV2 {
+    if (!teacherSkillProjectionPolicyValid(skillProjectionPolicy) || !teacherArtifactSafeComponent(candidateSetId) ||
         !(baseCompositeHash == "none" || teacherV2Hash(baseCompositeHash)) ||
         !["scaffold_contract", "student_validated"].contains(validationLevel) ||
         !teacherV2Hash(sourceEvidenceManifestHash) || !teacherV2Hash(sourceClosureHash) ||
@@ -209,35 +216,42 @@ private func teacherSealContextCandidateSetV2(candidateSetId: String, baseCompos
             throw IllegalArgumentException("candidate_lane_hash_mismatch")
         }
     }
+    if (skillProjectionPolicy != "full-skill-v1") {
+        validateTeacherFailureAssetLaneBudget("skills", [], skills.visibleContent)
+        if (skills.count > 16) { throw IllegalArgumentException("candidate_lane_budget_exceeded") }
+    }
     let inventoryHash = teacherContextAssetInventoryHashV2(rules.files, skills.files, knowledge.files, audit: auditFiles)
     let combinationHash = teacherV2CombinationHash(rules, skills, knowledge,
         sourceClosureHash, protectedClosureHash)
     let provisional = TeacherContextCandidateSetV2(candidateSetId, baseCompositeHash, validationLevel,
         sourceEvidenceManifestHash, classificationManifestHash, sourceClosureHash, protectedClosureHash,
-        rules, skills, knowledge, knowledgeTargetVersion, inventoryHash, combinationHash, "", auditFiles)
+        rules, skills, knowledge, knowledgeTargetVersion, inventoryHash, combinationHash, "", auditFiles,
+        skillProjectionPolicy: skillProjectionPolicy)
     TeacherContextCandidateSetV2(candidateSetId, baseCompositeHash, validationLevel,
         sourceEvidenceManifestHash, classificationManifestHash, sourceClosureHash, protectedClosureHash,
         rules, skills, knowledge, knowledgeTargetVersion, inventoryHash, combinationHash,
-        "sha256:${teacherStableHash(teacherV2ManifestEvidence(provisional))}", auditFiles)
+        "sha256:${teacherStableHash(teacherV2ManifestEvidence(provisional))}", auditFiles,
+        skillProjectionPolicy: skillProjectionPolicy)
 }
 
 public func sealTeacherContextCandidateSetV2(candidateSetId: String, baseCompositeHash: String,
     validationLevel: String, classificationManifestHash: String,
     sourceClosure: TeacherContextSourceClosure, rules: TeacherContextLaneV2,
     skills: TeacherContextLaneV2, knowledge: TeacherContextLaneV2,
-    knowledgeTargetVersion: String): TeacherContextCandidateSetV2 {
+    knowledgeTargetVersion: String, skillProjectionPolicy!: String = "full-skill-v1"): TeacherContextCandidateSetV2 {
     teacherV2ValidateExecutionMode(validationLevel, baseCompositeHash, rules, skills)
     teacherSealContextCandidateSetV2(candidateSetId, baseCompositeHash, validationLevel,
         sourceClosure.manifest.sourceManifestHash, classificationManifestHash,
         sourceClosure.sourceClosureHash, sourceClosure.protectedClosureHash,
-        rules, skills, knowledge, knowledgeTargetVersion, sourceClosure.auditFiles)
+        rules, skills, knowledge, knowledgeTargetVersion, sourceClosure.auditFiles,
+        skillProjectionPolicy: skillProjectionPolicy)
 }
 
 public func renderTeacherContextCandidateSetManifestV2(value: TeacherContextCandidateSetV2): String {
     let resealed = teacherSealContextCandidateSetV2(value.candidateSetId, value.baseCompositeHash,
         value.validationLevel, value.sourceEvidenceManifestHash, value.classificationManifestHash,
         value.sourceClosureHash, value.protectedClosureHash, value.rules, value.skills, value.knowledge,
-        value.knowledgeTargetVersion, value.auditFiles)
+        value.knowledgeTargetVersion, value.auditFiles, skillProjectionPolicy: value.skillProjectionPolicy)
     if (value.assetInventoryHash != resealed.assetInventoryHash ||
         value.combinationAuditHash != resealed.combinationAuditHash ||
         value.candidateSetHash != resealed.candidateSetHash) {
@@ -245,6 +259,28 @@ public func renderTeacherContextCandidateSetManifestV2(value: TeacherContextCand
     }
     let evidence = teacherV2ManifestEvidence(value); let runes = evidence.toRuneArray()
     String(runes[..runes.size - 1]) + ",\"candidateSetHash\":\"${value.candidateSetHash}\"}"
+}
+
+private func teacherV2SkillProjectionPolicy(object: JsonObject): String {
+    let schema = teacherV2String(object, "schemaVersion")
+    if (schema == "teacher-student-context-candidate-set-v2" && object.getFields().size == 26) {
+        return "full-skill-v1"
+    }
+    if (schema == "teacher-student-context-candidate-set-v3" && object.getFields().size == 27 &&
+        teacherV2String(object, "skillProjectionPolicy") == "id-title-applicability-procedure-v1") {
+        return "id-title-applicability-procedure-v1"
+    }
+    throw IllegalArgumentException("candidate_set_schema_invalid")
+}
+
+private func teacherV2SkillIdentityFromFiles(files: Array<TeacherArtifactFile>, id: String): TeacherContextBaseAssetIdentity {
+    let object = JsonValue.fromStr(teacherV2File(files, "${id}/candidate-manifest.json").trimAscii()).asObject()
+    let asset = TeacherContextBaseAssetIdentity(id, teacherV2String(object, "candidateContentHash"),
+        content: teacherV2File(files, "${id}/SKILL.md"), title: teacherV2String(object, "title"),
+        version: teacherV2String(object, "version"), baselineContent: teacherV2String(object, "procedure"),
+        applicability: teacherV2String(object, "applicability"))
+    if (!teacherSkillIdentityMatchesContent(asset)) { throw IllegalArgumentException("skill_projection_metadata_invalid") }
+    asset
 }
 
 private func teacherV2String(object: JsonObject, name: String): String {
@@ -817,9 +853,12 @@ private func teacherV2DeriveLane(name: String, files: Array<TeacherArtifactFile>
             assetContent, priority: if (name == "rules") {
                 let candidate = JsonValue.fromStr(teacherV2File(files, "${id}/candidate-manifest.json").trimAscii()).asObject()
                 teacherV2Int(candidate, "priority")
-            } else { 0 })
+            } else { 0 }, replacement: if (name == "skills") {
+                Some<TeacherContextBaseAssetIdentity>(teacherV2SkillIdentityFromFiles(files, id))
+            } else { None<TeacherContextBaseAssetIdentity> })
     }
-    visible = teacherContextAssetProjection(name, projectionAssets)
+    visible = teacherContextAssetProjection(name, projectionAssets,
+        skillProjectionPolicy: teacherV2SkillProjectionPolicy(manifest))
     let hash = "sha256:${teacherStableHash(visible)}"
     if (teacherV2String(manifest, "${name}Hash") != hash ||
         teacherV2Int(manifest, "${name}Count") != projectionAssets.size ||
@@ -889,10 +928,11 @@ public func parseTeacherContextCandidateSetDirectoryV2(allowedRoot: String,
             expected.remove(entry.name)
         }
         if (!expected.isEmpty()) { throw IllegalArgumentException("candidate_set_schema_invalid") }
-        let raw = teacherReadUtf8File(root.join("candidate-set-manifest.json").toString()).trimAscii()
+        let rawDisk = teacherReadUtf8File(root.join("candidate-set-manifest.json").toString())
+        let raw = rawDisk.trimAscii()
         let object = JsonValue.fromStr(raw).asObject()
-        if (object.getFields().size != 26 ||
-            teacherV2String(object, "schemaVersion") != "teacher-student-context-candidate-set-v2") {
+        let policy = teacherV2SkillProjectionPolicy(object)
+        if (policy != "full-skill-v1" && rawDisk != raw + "\n") {
             throw IllegalArgumentException("candidate_set_schema_invalid")
         }
         let rulesFiles = teacherV2ReadLane(root, "rules")
@@ -912,6 +952,10 @@ public func parseTeacherContextCandidateSetDirectoryV2(allowedRoot: String,
             if (baseContextRoot == "none") { throw IllegalArgumentException("candidate_base_composite_mismatch") }
             let loaded = loadTeacherContextBaseStateV2(allowedRoot, baseContextRoot)
             if (loaded.compositeHash != baseHash) { throw IllegalArgumentException("candidate_base_composite_mismatch") }
+            if (policy != loaded.skillProjectionPolicy &&
+                (loaded.skillProjectionPolicy != "full-skill-v1" || !teacherV2Bool(object, "skillsEligible"))) {
+                throw IllegalArgumentException("skill_projection_policy_change_requires_skill_operation")
+            }
             Some<TeacherContextBaseStateV2>(loaded)
         }
         let classificationHash = teacherV2String(object, "classificationManifestHash")
@@ -925,7 +969,8 @@ public func parseTeacherContextCandidateSetDirectoryV2(allowedRoot: String,
             teacherV2String(object, "sourceEvidenceManifestHash"),
             teacherV2String(object, "classificationManifestHash"),
             teacherV2String(object, "sourceClosureHash"), teacherV2String(object, "protectedClosureHash"),
-            rules, skills, knowledge, teacherV2String(object, "knowledgeTargetVersion"), auditFiles)
+            rules, skills, knowledge, teacherV2String(object, "knowledgeTargetVersion"), auditFiles,
+            skillProjectionPolicy: policy)
         teacherV2ValidateAudit(auditFiles, sealed.sourceEvidenceManifestHash,
             sealed.sourceClosureHash, sealed.protectedClosureHash)
         if (teacherV2String(object, "assetInventoryHash") != sealed.assetInventoryHash ||
@@ -1241,13 +1286,15 @@ public func revalidateTeacherContextCandidateSetV2(
         let changedSkill = teacherV2File(candidate.skills.files, "${id}/SKILL.md")
         changedSkills.add(changedSkill)
         projectedSkillAssets = applyTeacherContextAssetOperation(projectedSkillAssets, operation,
-            changedSkill)
+            changedSkill, replacement: Some<TeacherContextBaseAssetIdentity>(
+                teacherV2SkillIdentityFromFiles(candidate.skills.files, id)))
         if (teacherV2String(manifestObject, "id") != id) {
             throw IllegalArgumentException("candidate_lane_hash_mismatch")
         }
     }
     let projectedSkillVisible = if (candidate.skills.eligible) {
-        teacherContextAssetProjection("skills", projectedSkillAssets)
+        teacherContextAssetProjection("skills", projectedSkillAssets,
+            skillProjectionPolicy: candidate.skillProjectionPolicy)
     } else { base.skillsVisible }
     if (projectedSkillVisible != candidate.skills.visibleContent ||
         "sha256:${teacherStableHash(projectedSkillVisible)}" != candidate.skills.hash) {
@@ -1274,10 +1321,12 @@ public func revalidateTeacherContextCandidateSetV2(
         for (file in teacherSkillCandidateArtifactFiles(rebuilt[0], operation,
             executions: skillExecutions)) { skillFiles.add(file) }
         finalSkillAssets = applyTeacherContextAssetOperation(finalSkillAssets, operation,
-            renderCandidateSkillExport(rebuilt[0]))
+            renderCandidateSkillExport(rebuilt[0]), replacement: Some<TeacherContextBaseAssetIdentity>(
+                teacherContextSkillIdentity(rebuilt[0])))
     }
     let skillVisible = if (candidate.skills.eligible) {
-        teacherContextAssetProjection("skills", finalSkillAssets)
+        teacherContextAssetProjection("skills", finalSkillAssets,
+            skillProjectionPolicy: candidate.skillProjectionPolicy)
     } else { base.skillsVisible }
     if (skillVisible != projectedSkillVisible) {
         throw IllegalArgumentException("candidate_test_evidence_invalid")
@@ -1298,7 +1347,7 @@ public func revalidateTeacherContextCandidateSetV2(
         protected.toArray()).passed) { throw IllegalArgumentException("protected_asset_combination") }
     let revalidated = sealTeacherContextCandidateSetV2(request.candidateSetId, base.compositeHash,
         "student_validated", candidate.classificationManifestHash, closure, rules, skills,
-        knowledge, candidate.knowledgeTargetVersion)
+        knowledge, candidate.knowledgeTargetVersion, skillProjectionPolicy: candidate.skillProjectionPolicy)
     _ = exportTeacherContextCandidateSetV2(revalidated, request.allowedRoot, request.outputRoot,
         baseContextRoot: request.baseContextRoot)
     revalidated
@@ -1430,7 +1479,7 @@ public func combineTeacherContextCandidateSetsV2(
     }
     let candidate = sealTeacherContextCandidateSetV2(request.candidateSetId, base.compositeHash,
         "student_validated", teacherV2CombineClassificationHash(classifications.toArray()),
-        closure, rules, skills, knowledge, base.knowledgeVersion)
+        closure, rules, skills, knowledge, base.knowledgeVersion, skillProjectionPolicy: base.skillProjectionPolicy)
     _ = exportTeacherContextCandidateSetV2(candidate, request.allowedRoot, request.outputRoot,
         baseContextRoot: request.baseContextRoot)
     candidate

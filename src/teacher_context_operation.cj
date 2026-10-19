@@ -26,7 +26,8 @@ public class TeacherContextBaseAssetIdentity {
 }
 
 public func applyTeacherContextAssetOperation(baseAssets: Array<TeacherContextBaseAssetIdentity>,
-    operation: TeacherContextAssetOperation, content: String, priority!: Int64 = 0): Array<TeacherContextBaseAssetIdentity> {
+    operation: TeacherContextAssetOperation, content: String, priority!: Int64 = 0,
+    replacement!: Option<TeacherContextBaseAssetIdentity> = None): Array<TeacherContextBaseAssetIdentity> {
     _ = buildTeacherContextAssetOperation(operation.assetRole, operation.assetId,
         operation.operation, operation.expectedOldHash, operation.newHash, baseAssets)
     if (content.isEmpty()) { throw IllegalArgumentException("candidate_lane_hash_mismatch") }
@@ -34,8 +35,17 @@ public func applyTeacherContextAssetOperation(baseAssets: Array<TeacherContextBa
     for (asset in baseAssets) {
         if (asset.assetId != operation.assetId) { out.add(asset) }
     }
-    out.add(TeacherContextBaseAssetIdentity(operation.assetId, operation.newHash,
-        content: content, priority: priority))
+    match (replacement) {
+        case Some(asset) =>
+            if (operation.assetRole != "skills" || asset.assetId != operation.assetId ||
+                asset.hash != operation.newHash || asset.content != content ||
+                !teacherSkillIdentityMatchesContent(asset)) {
+                throw IllegalArgumentException("skill_projection_metadata_invalid")
+            }
+            out.add(asset)
+        case None => out.add(TeacherContextBaseAssetIdentity(operation.assetId, operation.newHash,
+            content: content, priority: priority))
+    }
     let ids = out.toArray().map({asset: TeacherContextBaseAssetIdentity => asset.assetId}); sort(ids)
     let sorted = ArrayList<TeacherContextBaseAssetIdentity>()
     for (id in ids) { for (asset in out) { if (asset.assetId == id) { sorted.add(asset); break } } }
@@ -43,7 +53,11 @@ public func applyTeacherContextAssetOperation(baseAssets: Array<TeacherContextBa
 }
 
 public func teacherContextAssetProjection(assetRole: String,
-    assets: Array<TeacherContextBaseAssetIdentity>): String {
+    assets: Array<TeacherContextBaseAssetIdentity>,
+    skillProjectionPolicy!: String = "full-skill-v1"): String {
+    if (!teacherSkillProjectionPolicyValid(skillProjectionPolicy)) {
+        throw IllegalArgumentException("skill_projection_policy_invalid")
+    }
     if (!["rules", "skills"].contains(assetRole)) { throw IllegalArgumentException("candidate_lane_hash_mismatch") }
     var out = if (assetRole == "rules") { "# Student Rules\n" } else { "" }
     if (assetRole == "rules") {
@@ -69,7 +83,8 @@ public func teacherContextAssetProjection(assetRole: String,
             for (asset in assets) {
                 if (asset.assetId == id) {
                     if (asset.content.isEmpty()) { throw IllegalArgumentException("candidate_base_composite_mismatch") }
-                    out += asset.content; break
+                    out += if (skillProjectionPolicy == "full-skill-v1") { asset.content }
+                        else { renderTeacherProjectedSkill(asset) }; break
                 }
             }
         }

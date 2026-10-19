@@ -8,6 +8,7 @@ public class TeacherContextBaseStateV2 {
     public let baseInputRoot: String
     public let baseRoot: String
     public let compositeHash: String
+    public let skillProjectionPolicy: String
     public let rulesHash: String; public let rulesCount: Int64; public let rulesLineage: String
     public let rulesVisible: String; public let rulesAssets: Array<TeacherContextBaseAssetIdentity>
     public let skillsHash: String; public let skillsCount: Int64; public let skillsLineage: String
@@ -21,9 +22,11 @@ public class TeacherContextBaseStateV2 {
         skillsAssets: Array<TeacherContextBaseAssetIdentity>, knowledgeHash: String,
         knowledgeVersion: String, knowledgeLineage: String, knowledgeVisible: String,
         closureBindings!: Array<String> = [], protectedArtifacts!: Array<String> = [],
-        baseInputRoot!: String = "", baseRoot!: String = "") {
+        baseInputRoot!: String = "", baseRoot!: String = "",
+        skillProjectionPolicy!: String = "full-skill-v1") {
         this.baseInputRoot = baseInputRoot
         this.baseRoot = baseRoot
+        this.skillProjectionPolicy = skillProjectionPolicy
         this.compositeHash = compositeHash; this.rulesHash = rulesHash; this.rulesCount = rulesCount
         this.rulesLineage = rulesLineage; this.rulesVisible = rulesVisible; this.rulesAssets = rulesAssets
         this.skillsHash = skillsHash; this.skillsCount = skillsCount; this.skillsLineage = skillsLineage
@@ -52,6 +55,7 @@ public class TeacherFailureAssetBuildRequestV2 {
     public let skillId: String
     public let ruleOperation: String; public let ruleExpectedOldHash: String
     public let skillOperation: String; public let skillExpectedOldHash: String
+    public let skillProjectionPolicy: String
     public let allowedRoot: String; public let outputRoot: String
     public init(failure: TeacherCompletionFailureInput,
         firstClassification: TeacherFailureAssetClassification,
@@ -63,7 +67,7 @@ public class TeacherFailureAssetBuildRequestV2 {
         base: TeacherContextBaseStateV2, candidateSetId: String, ruleId: String,
         ruleConceptId: String, skillId: String, ruleOperation: String,
         ruleExpectedOldHash: String, skillOperation: String, skillExpectedOldHash: String,
-        allowedRoot: String, outputRoot: String) {
+        allowedRoot: String, outputRoot: String, skillProjectionPolicy!: String = "") {
         this.failure = failure; this.firstClassification = firstClassification
         this.secondClassification = secondClassification; this.gapDescription = gapDescription
         this.generator = generator; this.ruleFixtures = ruleFixtures; this.skillFixtures = skillFixtures
@@ -74,6 +78,7 @@ public class TeacherFailureAssetBuildRequestV2 {
         this.ruleExpectedOldHash = ruleExpectedOldHash; this.skillOperation = skillOperation
         this.skillExpectedOldHash = skillExpectedOldHash; this.allowedRoot = allowedRoot
         this.outputRoot = outputRoot
+        this.skillProjectionPolicy = resolveTeacherSkillProjectionPolicy(base.skillProjectionPolicy, skillProjectionPolicy)
     }
 }
 
@@ -87,6 +92,7 @@ public class TeacherIndependentSeedRequestV2 {
     public let knowledgeRequest: TeacherFailureKnowledgeRequest
     public let knowledgeAdapter: TeacherIndependentKnowledgeAdapter
     public let candidateSetId: String; public let ruleId: String; public let ruleConceptId: String
+    public let skillProjectionPolicy: String
     public let skillId: String; public let allowedRoot: String; public let outputRoot: String
     public init(sourceClosure: TeacherContextSourceClosure,
         ruleProposal: TeacherFailureAssetGenerationResponse,
@@ -95,7 +101,7 @@ public class TeacherIndependentSeedRequestV2 {
         fixtureExecutor: TeacherAssetFixtureExecutor, knowledgeRequest: TeacherFailureKnowledgeRequest,
         knowledgeAdapter: TeacherIndependentKnowledgeAdapter, candidateSetId: String,
         ruleId: String, ruleConceptId: String, skillId: String,
-        allowedRoot: String, outputRoot: String) {
+        allowedRoot: String, outputRoot: String, skillProjectionPolicy!: String = "") {
         this.sourceClosure = sourceClosure; this.ruleProposal = ruleProposal
         this.skillProposal = skillProposal; this.ruleFixtures = ruleFixtures
         this.skillFixtures = skillFixtures; this.fixtureExecutor = fixtureExecutor
@@ -103,6 +109,7 @@ public class TeacherIndependentSeedRequestV2 {
         this.candidateSetId = candidateSetId; this.ruleId = ruleId
         this.ruleConceptId = ruleConceptId; this.skillId = skillId
         this.allowedRoot = allowedRoot; this.outputRoot = outputRoot
+        this.skillProjectionPolicy = resolveTeacherSkillProjectionPolicy("full-skill-v1", skillProjectionPolicy)
     }
 }
 
@@ -211,6 +218,9 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         sourceClosure.manifest.sourceKind != "completion_failures") {
         throw IllegalArgumentException("failure_classification_binding_mismatch")
     }
+    if (request.skillProjectionPolicy != request.base.skillProjectionPolicy && !classification.skillEligible) {
+        throw IllegalArgumentException("skill_projection_policy_change_requires_skill_operation")
+    }
     if (classification.rulesEligible) {
         validateTeacherPipelineFixtureCoverage("rules", request.ruleFixtures)
     }
@@ -294,8 +304,10 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
             request.skillOperation, request.skillExpectedOldHash, projected.contentHash,
             request.base.skillsAssets)
         let projectedAssets = applyTeacherContextAssetOperation(request.base.skillsAssets,
-            projectedOperation, renderCandidateSkillExport(projected))
-        let projectedVisible = teacherContextAssetProjection("skills", projectedAssets)
+            projectedOperation, renderCandidateSkillExport(projected),
+            replacement: Some<TeacherContextBaseAssetIdentity>(teacherContextSkillIdentity(projected)))
+        let projectedVisible = teacherContextAssetProjection("skills", projectedAssets,
+            skillProjectionPolicy: request.skillProjectionPolicy)
         validateTeacherFailureAssetLaneBudget("skills", projectedAssets, projectedVisible)
         let executions = executeTeacherAssetFixtureBundle(request.skillFixtures, request.fixtureExecutor,
             teacherPipelineValidationTarget("skills", projectedVisible, request.base.compositeHash,
@@ -310,7 +322,9 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
             request.base.skillsAssets)
         let files = teacherSkillCandidateArtifactFiles(candidate, operation, executions: executions)
         let visible = teacherContextAssetProjection("skills", applyTeacherContextAssetOperation(
-            request.base.skillsAssets, operation, renderCandidateSkillExport(candidate)))
+            request.base.skillsAssets, operation, renderCandidateSkillExport(candidate),
+            replacement: Some<TeacherContextBaseAssetIdentity>(teacherContextSkillIdentity(candidate))),
+            skillProjectionPolicy: request.skillProjectionPolicy)
         if (visible != projectedVisible) { throw IllegalArgumentException("candidate_skills_projection_invalid") }
         skills = TeacherContextLaneV2(true, "sha256:${teacherStableHash(visible)}",
             teacherContextLaneTreeHashV2(files), request.base.skillsAssets.size +
@@ -354,7 +368,7 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         teacherPipelineClassificationHash(request.firstClassification, request.secondClassification),
         sourceClosure, rules, skills, knowledge, if (knowledge.eligible) {
             parseTeacherFrozenKnowledgeReference(request.knowledgeRequest.frozenReference).knowledgeVersion
-        } else { request.base.knowledgeVersion })
+        } else { request.base.knowledgeVersion }, skillProjectionPolicy: request.skillProjectionPolicy)
     _ = exportTeacherContextCandidateSetV2(candidate, request.allowedRoot, request.outputRoot,
         baseContextRoot: request.base.baseInputRoot)
     TeacherFailureAssetsBuildResult(classification, proposals, candidateSetV2: Some(candidate))
@@ -384,7 +398,12 @@ public func buildTeacherIndependentContextSeed(request: TeacherIndependentSeedRe
     let projectedSkill = buildTeacherIndependentSkillCandidate(request.skillId,
         request.skillProposal, teacherPipelineExpectedExecutions(request.skillFixtures,
             request.fixtureExecutor))
-    let projectedSkillVisible = renderCandidateSkillExport(projectedSkill)
+    let projectedSkillVisible = if (request.skillProjectionPolicy == "full-skill-v1") {
+        renderCandidateSkillExport(projectedSkill)
+    } else { renderTeacherProjectedSkill(teacherContextSkillIdentity(projectedSkill)) }
+    if (request.skillProjectionPolicy != "full-skill-v1") {
+        validateTeacherFailureAssetLaneBudget("skills", [teacherContextSkillIdentity(projectedSkill)], projectedSkillVisible)
+    }
     let ruleExecutions = executeTeacherAssetFixtureBundle(request.ruleFixtures, request.fixtureExecutor,
         teacherPipelineValidationTarget("rules", projectedRuleVisible, "none", request.fixtureExecutor))
     let skillExecutions = executeTeacherAssetFixtureBundle(request.skillFixtures, request.fixtureExecutor,
@@ -411,7 +430,9 @@ public func buildTeacherIndependentContextSeed(request: TeacherIndependentSeedRe
         skill.contentHash, [])
     let skillFiles = teacherSkillCandidateArtifactFiles(skill, skillOperation,
         executions: skillExecutions)
-    let skillVisible = renderCandidateSkillExport(skill)
+    let skillVisible = if (request.skillProjectionPolicy == "full-skill-v1") {
+        renderCandidateSkillExport(skill)
+    } else { renderTeacherProjectedSkill(teacherContextSkillIdentity(skill)) }
     if (skillVisible != projectedSkillVisible) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
     let skills = TeacherContextLaneV2(true, "sha256:${teacherStableHash(skillVisible)}",
         teacherContextLaneTreeHashV2(skillFiles), 1, "independent",
@@ -431,7 +452,7 @@ public func buildTeacherIndependentContextSeed(request: TeacherIndependentSeedRe
     if (!audit.passed) { throw IllegalArgumentException("protected_asset_combination") }
     let candidate = sealTeacherContextCandidateSetV2(request.candidateSetId, "none", validation,
         "", request.sourceClosure, rules, skills, knowledge,
-        knowledgeAsset.reference.knowledgeVersion)
+        knowledgeAsset.reference.knowledgeVersion, skillProjectionPolicy: request.skillProjectionPolicy)
     _ = exportTeacherContextCandidateSetV2(candidate, request.allowedRoot, request.outputRoot)
     candidate
 }

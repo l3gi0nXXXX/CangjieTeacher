@@ -75,6 +75,32 @@ private func teacherBaseValidateTrailingHash(raw: String, marker: String, hash: 
     }
 }
 
+// Projected contexts use the same canonical field order and encoding as the CKB publisher.
+private func teacherBaseProjectedCanonical(object: JsonObject): String {
+    let fields = ["schemaVersion", "contextVersion", "baseCompositeHash", "candidateSetHash",
+        "approvalHash", "validationLevel", "changedLanes", "rulesVersion", "rulesHash",
+        "rulesBundleHash", "rulesCount", "rulesContentBytes", "rulesAssetLineage",
+        "skillBundleVersion", "skillBundleHash", "skillProjectionHash", "skillCount",
+        "skillContentBytes", "skillAssetLineage", "knowledgeVersion", "knowledgeContentHash",
+        "frozenCandidateManifestHash", "knowledgeAssetLineage", "aggregateAssetLineage",
+        "combinationAuditHash", "skillProjectionPolicy", "compositeHash"]
+    let parts = ArrayList<String>()
+    for (field in fields) {
+        let value = if (field == "changedLanes") {
+            let lanes = teacherBaseChangedLanes(object).map({lane: String => "\"${lane}\""})
+            "[" + teacherJoin(lanes, ",") + "]"
+        } else if (["rulesCount", "rulesContentBytes", "skillCount", "skillContentBytes"].contains(field)) {
+            "${teacherBaseInt(object, field)}"
+        } else {
+            let escaped = teacherBaseString(object, field).replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+            "\"${escaped}\""
+        }
+        parts.add("\"${field}\":" + value)
+    }
+    "{" + teacherJoin(parts.toArray(), ",") + "}"
+}
+
 private func teacherBaseRules(raw: String): (String, Int64, Array<TeacherContextBaseAssetIdentity>, String, String) {
     let object = JsonValue.fromStr(raw).asObject()
     if (object.getFields().size != 6 || teacherBaseString(object, "schemaVersion") !=
@@ -146,6 +172,11 @@ private func teacherBaseRules(raw: String): (String, Int64, Array<TeacherContext
 
 private func teacherBaseSkills(raw: String): (String, Int64, Array<TeacherContextBaseAssetIdentity>, String, String) {
     let object = JsonValue.fromStr(raw).asObject()
+    if (teacherBaseString(object, "schemaVersion") == "ckb-student-skill-bundle-v2") {
+        let bundle = parseTeacherStudentSkillProjectionBundle((raw + "\n").toArray())
+        if (!bundle.ok) { throw IllegalArgumentException(bundle.diagnostic) }
+        return (bundle.bundleVersion, bundle.modelPromptBytes, bundle.assets, bundle.canonicalHash, bundle.lineage)
+    }
     if (object.getFields().size != 6 || teacherBaseString(object, "schemaVersion") !=
         "ckb-student-skill-bundle-v1") {
         throw IllegalArgumentException("candidate_base_composite_mismatch")
@@ -215,12 +246,21 @@ public func loadTeacherContextBaseStateV2(allowedRoot: String,
     try {
         let raw = teacherBaseReadCanonicalJson(manifest)
         let object = JsonValue.fromStr(raw).asObject()
-        if (object.getFields().size != 26 || teacherBaseString(object, "schemaVersion") !=
-            "ckb-student-context-bundle-v2") {
+        let schema = teacherBaseString(object, "schemaVersion")
+        let projected = schema == "ckb-student-context-bundle-v3"
+        if (!((schema == "ckb-student-context-bundle-v2" && object.getFields().size == 26) ||
+            (projected && object.getFields().size == 27))) {
             throw IllegalArgumentException("candidate_base_composite_mismatch")
+        }
+        let policy = if (projected) { teacherBaseString(object, "skillProjectionPolicy") } else { "full-skill-v1" }
+        if (projected && policy != "id-title-applicability-procedure-v1") {
+            throw IllegalArgumentException("skill_projection_policy_invalid")
         }
         let compositeHash = teacherBaseString(object, "compositeHash")
         teacherBaseValidateTrailingHash(raw, ",\"compositeHash\":\"", compositeHash)
+        if (projected && raw != teacherBaseProjectedCanonical(object)) {
+            throw IllegalArgumentException("candidate_base_composite_mismatch")
+        }
         _ = teacherBaseChangedLanes(object)
         if (teacherBaseString(object, "contextVersion").isEmpty() ||
             !(teacherBaseString(object, "baseCompositeHash") == "none" ||
@@ -234,7 +274,13 @@ public func loadTeacherContextBaseStateV2(allowedRoot: String,
         let rulesVisible = teacherReadUtf8File(root.join("AGENTS.md").toString())
         let skillsVisible = teacherReadUtf8File(root.join("student-skills.prompt.md").toString())
         let rules = teacherBaseRules(teacherBaseReadCanonicalJson(root.join("student-agents-rules.json").toString()))
-        let skills = teacherBaseSkills(teacherBaseReadCanonicalJson(root.join("student-skills.json").toString()))
+        let skillsRaw = teacherBaseReadCanonicalJson(root.join("student-skills.json").toString())
+        let skillsSchema = teacherBaseString(JsonValue.fromStr(skillsRaw).asObject(), "schemaVersion")
+        if ((projected && skillsSchema != "ckb-student-skill-bundle-v2") ||
+            (!projected && skillsSchema != "ckb-student-skill-bundle-v1")) {
+            throw IllegalArgumentException("skill_projection_policy_invalid")
+        }
+        let skills = teacherBaseSkills(skillsRaw)
         let knowledgeRaw = teacherBaseReadCanonicalJson(root.join("knowledge-reference.json").toString())
         let knowledge = parseTeacherFrozenKnowledgeReference(knowledgeRaw)
         let auditRaw = teacherBaseReadCanonicalJson(root.join("combination-audit.json").toString())
@@ -285,7 +331,7 @@ public func loadTeacherContextBaseStateV2(allowedRoot: String,
             teacherBaseString(object, "skillBundleHash") != skills[3] ||
             teacherBaseString(object, "skillAssetLineage") != skills[4] ||
             teacherBaseString(object, "skillProjectionHash") != "sha256:${teacherStableHash(skillsVisible)}" ||
-            skillsVisible != teacherContextAssetProjection("skills", skills[2]) ||
+            skillsVisible != teacherContextAssetProjection("skills", skills[2], skillProjectionPolicy: policy) ||
             teacherBaseString(object, "knowledgeVersion") != knowledge.knowledgeVersion ||
             teacherBaseString(object, "knowledgeContentHash") != knowledge.knowledgeContentHash ||
             teacherBaseString(object, "frozenCandidateManifestHash") != knowledge.frozenCandidateManifestHash ||
@@ -302,7 +348,7 @@ public func loadTeacherContextBaseStateV2(allowedRoot: String,
             teacherBaseInt(object, "skillCount"), teacherBaseString(object, "skillAssetLineage"),
             skillsVisible, skills[2], knowledge.knowledgeCandidateHash, knowledge.knowledgeVersion,
             knowledge.assetLineage, knowledgeRaw + "\n", closureBindings: closureBindings,
-            baseInputRoot: baseContextRoot, baseRoot: root.toString())
+            baseInputRoot: baseContextRoot, baseRoot: root.toString(), skillProjectionPolicy: policy)
     } catch (e: IllegalArgumentException) { throw e }
     catch (_: Exception) { throw IllegalArgumentException("candidate_base_composite_mismatch") }
 }

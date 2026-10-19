@@ -311,6 +311,86 @@ private func r6RevalidateArgs(root: String, fixtureHash!: String = "",
 
 @Test
 public class TeacherFailureAssetsE2ETest {
+    @TestCase public func sp07ProjectedFailureBuildApprovalAndRevalidationStayBound(): Unit {
+        let root="/tmp/teacher-projected-failure-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            s5PrepareAll(root);r6PrepareRealFixtures(root);r6PrepareRuntimeContracts(root)
+            r6WriteFailureProposalsWithoutProtectedText(root);r6PrepareOpaqueProtectedRoot(root)
+            let classification=teacherReadUtf8File("${root}/fixture/classification-a.json").trimAscii()
+            r6WriteExecutable("${root}/classifier-a",r6FixedAdapterScript(classification))
+            r6WriteExecutable("${root}/classifier-b",r6FixedAdapterScript(classification,
+                expectedProviderRuntime:canonicalize(Path("${root}/runtime")).toString()))
+            r6WriteExecutable("${root}/generator",r6GeneratorScript(root))
+            let args=ArrayList<String>(r6RealFailureArgs(root))
+            r6Append(args,["--skill-projection-policy","id-title-applicability-procedure-v1"])
+            @Expect(cangjieTeacherCliMain(args.toArray()),Int64(0))
+            let candidateRoot="${root}/exports/real-failure-r6"
+            let candidate=parseTeacherContextCandidateSetDirectoryV2(root,candidateRoot,
+                baseContextRoot:"${root}/base-context")
+            @Expect(candidate.skillProjectionPolicy,"id-title-applicability-procedure-v1")
+            @Expect(candidate.validationLevel,"student_validated")
+            let base=loadTeacherContextBaseStateV2(root,"${root}/base-context")
+            for (asset in base.skillsAssets) {
+                @Expect(candidate.skills.visibleContent.split(asset.baselineContent).size,2)
+            }
+            @Expect(candidate.skills.visibleContent.contains("content-hash:"),false)
+            let approval="${root}/review/projected.json"
+            @Expect(cangjieTeacherCliMain(r6ApprovalArgs(root,candidateRoot,candidate.candidateSetHash,
+                "${root}/base-context",approval)),Int64(0))
+            @Expect(validateTeacherContextApprovalV2(teacherReadUtf8File(approval).trimAscii(),candidate),"approve")
+            @Expect(cangjieTeacherCliMain(r6RevalidateArgs(root)),Int64(0))
+            let revalidated=parseTeacherContextCandidateSetDirectoryV2(root,
+                "${root}/exports/real-failure-revalidated-r6",baseContextRoot:"${root}/base-context")
+            @Expect(revalidated.skillProjectionPolicy,candidate.skillProjectionPolicy)
+            @Expect(revalidated.skills.visibleContent,candidate.skills.visibleContent)
+            @Expect(revalidated.skills.hash,candidate.skills.hash)
+            let manifestPath=Path("${candidateRoot}/candidate-set-manifest.json")
+            let original=teacherReadUtf8File(manifestPath.toString())
+            File.writeTo(manifestPath,original.replace("id-title-applicability-procedure-v1","unknown").toArray())
+            var rejected=false
+            try { _=parseTeacherContextCandidateSetDirectoryV2(root,candidateRoot,
+                baseContextRoot:"${root}/base-context") }
+            catch (_:Exception) { rejected=true }
+            @Expect(rejected,true)
+        } finally { try { remove(Path(root),recursive:true) } catch (_:Exception) {} }
+    }
+
+    @TestCase public func sp07ProjectionChangeWithoutSkillOperationIsRejected(): Unit {
+        let root="/tmp/teacher-projection-no-skill-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            s5PrepareAll(root);r6PrepareRealFixtures(root);r6PrepareRuntimeContracts(root)
+            r6PrepareOpaqueProtectedRoot(root)
+            let classification=r6KnowledgeOnlyClassification()
+            r6WriteExecutable("${root}/classifier-a",r6FixedAdapterScript(classification))
+            r6WriteExecutable("${root}/classifier-b",r6FixedAdapterScript(classification,
+                expectedProviderRuntime:canonicalize(Path("${root}/runtime")).toString()))
+            r6WriteExecutable("${root}/generator",r6GeneratorScript(root))
+            let args=ArrayList<String>(r6RealFailureArgs(root))
+            r6Append(args,["--skill-projection-policy","id-title-applicability-procedure-v1"])
+            @Expect(cangjieTeacherCliMain(args.toArray()),Int64(1))
+            @Expect(exists(Path("${root}/exports/real-failure-r6")),false)
+            @Expect(Directory.readFrom(Path("${root}/adapter-workspace/student-failure-real-failure-r6")).size,0)
+        } finally { try { remove(Path(root),recursive:true) } catch (_:Exception) {} }
+    }
+
+    @TestCase public func sp07ProjectedIndependentSeedExportsAndApproves(): Unit {
+        let root="/tmp/teacher-projected-seed-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            s5PrepareGenesis(root);r6PrepareRealFixtures(root);r6PrepareRuntimeContracts(root)
+            let args=ArrayList<String>(r6RealSeedArgs(root))
+            r6Append(args,["--skill-projection-policy","id-title-applicability-procedure-v1"])
+            @Expect(cangjieTeacherCliMain(args.toArray()),Int64(0))
+            let candidateRoot="${root}/exports/real-seed-r6"
+            let candidate=parseTeacherContextCandidateSetDirectoryV2(root,candidateRoot)
+            @Expect(candidate.skillProjectionPolicy,"id-title-applicability-procedure-v1")
+            @Expect(candidate.skills.lineage,"independent")
+            @Expect(candidate.skills.visibleContent.startsWith("## real-seed-skill:"),true)
+            @Expect(candidate.skills.visibleContent.contains("content-hash:"),false)
+            @Expect(cangjieTeacherCliMain(r6ApprovalArgs(root,candidateRoot,candidate.candidateSetHash,
+                "none","${root}/review/projected-seed.json")),Int64(0))
+        } finally { try { remove(Path(root),recursive:true) } catch (_:Exception) {} }
+    }
+
     @TestCase public func knowledgeOnlyCandidateApprovalBindsFrozenReferenceAndControls(): Unit {
         let root = "/tmp/teacher-knowledge-approval-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
         try {
