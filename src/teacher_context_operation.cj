@@ -2,6 +2,7 @@ package cangjie_teacher
 
 import std.collection.*
 import std.sort.*
+import stdx.encoding.json.*
 
 public class TeacherContextBaseAssetIdentity {
     public let assetId: String
@@ -28,6 +29,7 @@ public class TeacherContextBaseAssetIdentity {
 public func applyTeacherContextAssetOperation(baseAssets: Array<TeacherContextBaseAssetIdentity>,
     operation: TeacherContextAssetOperation, content: String, priority!: Int64 = 0,
     replacement!: Option<TeacherContextBaseAssetIdentity> = None): Array<TeacherContextBaseAssetIdentity> {
+    _ = renderTeacherContextAssetOperation(operation)
     _ = buildTeacherContextAssetOperation(operation.assetRole, operation.assetId,
         operation.operation, operation.expectedOldHash, operation.newHash, baseAssets)
     if (content.isEmpty()) { throw IllegalArgumentException("candidate_lane_hash_mismatch") }
@@ -98,10 +100,16 @@ public class TeacherContextAssetOperation {
     public let operation: String
     public let expectedOldHash: String
     public let newHash: String
+    public let preservationPolicy: String
+    public let preservationContractHash: String
+    public let preservationReviewHash: String
     public init(assetRole: String, assetId: String, operation: String,
-        expectedOldHash: String, newHash: String) {
+        expectedOldHash: String, newHash: String, preservationPolicy!: String = "",
+        preservationContractHash!: String = "", preservationReviewHash!: String = "") {
         this.assetRole = assetRole; this.assetId = assetId; this.operation = operation
         this.expectedOldHash = expectedOldHash; this.newHash = newHash
+        this.preservationPolicy = preservationPolicy; this.preservationContractHash = preservationContractHash
+        this.preservationReviewHash = preservationReviewHash
     }
 }
 
@@ -148,7 +156,42 @@ public func renderTeacherContextAssetOperation(value: TeacherContextAssetOperati
         (value.operation == "replace" && !teacherOperationHash(value.expectedOldHash))) {
         throw IllegalArgumentException("candidate_operation_invalid")
     }
+    if (!value.preservationPolicy.isEmpty() || !value.preservationContractHash.isEmpty() ||
+        !value.preservationReviewHash.isEmpty()) {
+        if (value.assetRole != "skills" || value.operation != "replace" ||
+            value.preservationPolicy != "reviewed-semantic-v1" ||
+            !teacherOperationHash(value.preservationContractHash) || !teacherOperationHash(value.preservationReviewHash)) {
+            throw IllegalArgumentException("candidate_operation_invalid")
+        }
+        return "{\"schemaVersion\":\"teacher-context-asset-operation-v2\",\"assetRole\":\"skills\"," +
+            "\"assetId\":\"${value.assetId}\",\"operation\":\"replace\"," +
+            "\"expectedOldHash\":\"${value.expectedOldHash}\",\"newHash\":\"${value.newHash}\"," +
+            "\"preservationPolicy\":\"reviewed-semantic-v1\"," +
+            "\"preservationContractHash\":\"${value.preservationContractHash}\"," +
+            "\"preservationReviewHash\":\"${value.preservationReviewHash}\"}"
+    }
     "{\"schemaVersion\":\"teacher-context-asset-operation-v1\",\"assetRole\":\"${value.assetRole}\"," +
         "\"assetId\":\"${value.assetId}\",\"operation\":\"${value.operation}\"," +
         "\"expectedOldHash\":\"${value.expectedOldHash}\",\"newHash\":\"${value.newHash}\"}"
+}
+
+public func parseTeacherContextAssetOperation(raw: String): TeacherContextAssetOperation {
+    try {
+        let object = JsonValue.fromStr(raw).asObject()
+        let schema = teacherPreservationString(object, "schemaVersion")
+        let semantic = schema == "teacher-context-asset-operation-v2"
+        if ((!semantic && schema != "teacher-context-asset-operation-v1") ||
+            object.getFields().size != if (semantic) { 9 } else { 6 }) {
+            throw IllegalArgumentException("candidate_operation_invalid")
+        }
+        let value = TeacherContextAssetOperation(teacherPreservationString(object, "assetRole"),
+            teacherPreservationString(object, "assetId"), teacherPreservationString(object, "operation"),
+            teacherPreservationString(object, "expectedOldHash"), teacherPreservationString(object, "newHash"),
+            preservationPolicy: if (semantic) { teacherPreservationString(object, "preservationPolicy") } else { "" },
+            preservationContractHash: if (semantic) { teacherPreservationString(object, "preservationContractHash") } else { "" },
+            preservationReviewHash: if (semantic) { teacherPreservationString(object, "preservationReviewHash") } else { "" })
+        let canonical = renderTeacherContextAssetOperation(value)
+        if (semantic && raw != canonical) { throw IllegalArgumentException("candidate_operation_invalid") }
+        value
+    } catch (_: Exception) { throw IllegalArgumentException("candidate_operation_invalid") }
 }

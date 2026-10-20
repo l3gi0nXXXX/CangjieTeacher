@@ -73,6 +73,11 @@ public class TeacherCliOptions {
     public var skillAssetId = ""
     public var skillOperation = "add"
     public var skillExpectedOldHash = ""
+    public var skillReplacementPolicy = ""
+    public var skillPreservationContract = ""
+    public var skillPreservationReview = ""
+    public var skillPreservationReviewHash = ""
+    public var skillPreservationWitnesses = ""
     public var skillProjectionPolicy = ""
     public init() {}
 }
@@ -156,6 +161,11 @@ public func parseTeacherCliOptions(args: Array<String>): TeacherCliOptions {
             case "--skill-asset-id" => out.skillAssetId = value
             case "--skill-operation" => out.skillOperation = value
             case "--skill-expected-old-hash" => out.skillExpectedOldHash = value
+            case "--skill-replacement-policy" => out.skillReplacementPolicy = value
+            case "--skill-preservation-contract" => out.skillPreservationContract = value
+            case "--skill-preservation-review" => out.skillPreservationReview = value
+            case "--skill-preservation-review-hash" => out.skillPreservationReviewHash = value
+            case "--skill-preservation-witnesses" => out.skillPreservationWitnesses = value
             case "--skill-projection-policy" =>
                 if (!teacherSkillProjectionPolicyValid(value)) {
                     throw IllegalArgumentException("skill_projection_policy_invalid")
@@ -164,6 +174,13 @@ public func parseTeacherCliOptions(args: Array<String>): TeacherCliOptions {
             case _ => throw IllegalArgumentException("unknown_cli_option")
         }
         i += 2
+    }
+    if (!out.skillReplacementPolicy.isEmpty() || !out.skillPreservationContract.isEmpty()) {
+        if (out.command != "failure-assets-build" || out.skillReplacementPolicy != "reviewed-semantic-v1" ||
+            out.skillPreservationContract.isEmpty() || out.skillOperation != "replace" ||
+            out.skillAssetId.isEmpty() || !teacherPreservationHash(out.skillExpectedOldHash) || out.scaffoldContract) {
+            throw IllegalArgumentException("skill_preservation_policy_invalid")
+        }
     }
     out
 }
@@ -622,6 +639,19 @@ private func runTeacherRealFailureAssetsBuild(options: TeacherCliOptions): Int64
         options.authority.isEmpty() || options.gapDescription.isEmpty()) {
         throw IllegalArgumentException("missing_required_cli_option")
     }
+    let preservation: ?TeacherSkillPreservationContract = if (options.skillReplacementPolicy.isEmpty()) {
+        None<TeacherSkillPreservationContract>
+    } else {
+        let base = loadTeacherContextBaseStateV2(options.allowedRoot, options.baseContextRoot)
+        let fixtures = teacherCliLoadRawFixtures(options.allowedRoot, options.fixtureRoot,
+            options.fixtureRootHash, scaffold: false)
+        let contract = parseTeacherSkillPreservationContract(teacherPreservationRead(options.allowedRoot,
+            options.skillPreservationContract).trimAscii())
+        validateTeacherSkillPreservationContract(contract, buildTeacherFailureAssetReplaceBaseline("skill",
+            options.skillAssetId, options.skillExpectedOldHash, base.skillsAssets), base.compositeHash,
+            fixtures.map({fixture => fixture.fixtureId}))
+        Some(contract)
+    }
     let identity = teacherCliLoadValidationIdentity(options)
     let failureRaw = teacherReadUtf8File(teacherResolveArtifactInput(options.allowedRoot,
         options.failurePath)).trimAscii()
@@ -691,8 +721,16 @@ private func runTeacherRealFailureAssetsBuild(options: TeacherCliOptions): Int64
         options.runId, ruleId, "failure-derived-general-rule", skillId,
         options.ruleOperation, options.ruleExpectedOldHash,
         options.skillOperation, options.skillExpectedOldHash,
-        options.allowedRoot, options.outputRoot, skillProjectionPolicy: options.skillProjectionPolicy)
+        options.allowedRoot, options.outputRoot, skillProjectionPolicy: options.skillProjectionPolicy,
+        skillReplacementPolicy: options.skillReplacementPolicy, skillPreservationContract: preservation)
     let built = buildTeacherFailureAssets(request)
+    if (options.skillReplacementPolicy == "reviewed-semantic-v1") {
+        let disk = teacherPreservationRead(options.allowedRoot, "${options.outputRoot}/${options.runId}/draft.json", maxBytes: 16777216)
+        let draft = readTeacherSkillSemanticDraft(options.allowedRoot, "${options.outputRoot}/${options.runId}",
+            options.baseContextRoot, "sha256:${teacherStableHash(disk.trimAscii())}")
+        println(renderTeacherSkillPreservationOutput("draft", draft.draftHash, options.json))
+        return 0
+    }
     let candidate = match (built.candidateSetV2) {
         case Some(value) => value
         case None => throw IllegalArgumentException("candidate_generation_invalid")
@@ -993,6 +1031,9 @@ public func cangjieTeacherCliMain(args: Array<String>): Int64 {
         if (options.command == "failure-assets-revalidate") {
             return runTeacherFailureAssetsRevalidate(options)
         }
+        if (["failure-assets-preservation-review-write", "failure-assets-preservation-finalize"].contains(options.command)) {
+            return runTeacherSkillPreservationCommand(options)
+        }
         if (options.command == "failure-assets-approve") { return runTeacherFailureAssetsApprove(options) }
         if (options.command == "failure-knowledge-build") { return runTeacherFailureKnowledgeBuild(options) }
         if (options.command == "failure-assets-build" || options.command == "failure-assets-reexport") {
@@ -1007,5 +1048,40 @@ public func cangjieTeacherCliMain(args: Array<String>): Int64 {
 }
 
 private func teacherCliUsage(): String {
-    "usage: cangjie_teacher <manifest-check|hash-directory|run|candidate-build|candidate-reexport|context-seed-build|candidate-combine|failure-knowledge-build|failure-assets-build|failure-assets-reexport|failure-assets-revalidate|failure-assets-approve> [options]"
+    "usage: cangjie_teacher <manifest-check|hash-directory|run|candidate-build|candidate-reexport|context-seed-build|candidate-combine|failure-knowledge-build|failure-assets-build|failure-assets-reexport|failure-assets-revalidate|failure-assets-approve|failure-assets-preservation-review-write|failure-assets-preservation-finalize> [options]"
+}
+
+private func runTeacherSkillPreservationCommand(options: TeacherCliOptions): Int64 {
+    try {
+        if (options.allowedRoot.isEmpty() || options.sourceExport.isEmpty() || options.baseContextRoot.isEmpty() ||
+            !teacherPreservationHash(options.expectedHash)) { throw IllegalArgumentException("missing_required_cli_option") }
+        if (options.command == "failure-assets-preservation-review-write") {
+            if (options.skillPreservationWitnesses.isEmpty() || options.reviewer.isEmpty() ||
+                options.approvedAtUtc.isEmpty() || options.output.isEmpty()) {
+                throw IllegalArgumentException("missing_required_cli_option")
+            }
+            let witnesses = parseTeacherSkillPreservationWitnesses(teacherPreservationRead(options.allowedRoot,
+                options.skillPreservationWitnesses).trimAscii())
+            let raw = writeTeacherSkillPreservationReview(options.allowedRoot, options.sourceExport,
+                options.baseContextRoot, options.expectedHash, witnesses, options.reviewer, options.approvedAtUtc, options.output)
+            println(renderTeacherSkillPreservationOutput("review", "sha256:${teacherStableHash(raw)}", options.json))
+            return 0
+        }
+        if (options.skillPreservationReview.isEmpty() || !teacherPreservationHash(options.skillPreservationReviewHash) ||
+            options.sourceRoot.isEmpty() || options.protectedRoot.isEmpty() || options.outputRoot.isEmpty()) {
+            throw IllegalArgumentException("missing_required_cli_option")
+        }
+        let candidate = finalizeTeacherSkillSemanticDraft(options.allowedRoot, options.sourceExport,
+            options.baseContextRoot, options.expectedHash, options.skillPreservationReview,
+            options.skillPreservationReviewHash, options.sourceRoot, options.protectedRoot, options.outputRoot)
+        println(renderTeacherSkillPreservationOutput("finalize", candidate.candidateSetHash, options.json))
+        0
+    } catch (e: Exception) {
+        if (e.message.startsWith("skill_preservation_") || e.message.startsWith("candidate_") ||
+            e.message.startsWith("artifact_") || ["malformed_json", "invalid_response_encoding",
+            "missing_required_cli_option", "student_validation_identity_mismatch"].contains(e.message)) {
+            throw IllegalArgumentException(e.message)
+        }
+        throw IllegalArgumentException("skill_preservation_artifact_invalid")
+    }
 }

@@ -452,9 +452,23 @@ public func generateTeacherFailureAssetProposals(classification: TeacherFailureA
     gapDescription: String, generator: TeacherFailureAssetGenerator,
     base!: ?TeacherContextBaseStateV2 = None<TeacherContextBaseStateV2>, ruleId!: String = "",
     ruleConceptId!: String = "", ruleOperation!: String = "add", ruleExpectedOldHash!: String = "", skillId!: String = "",
-    skillOperation!: String = "add", skillExpectedOldHash!: String = ""): Array<TeacherFailureAssetGenerationResponse> {
+    skillOperation!: String = "add", skillExpectedOldHash!: String = "",
+    skillReplacementPolicy!: String = "",
+    skillPreservationContract!: ?TeacherSkillPreservationContract = None<TeacherSkillPreservationContract>): Array<TeacherFailureAssetGenerationResponse> {
     if (classification.schemaVersion != "ckb-completion-failure-classification-v2") {
         throw IllegalArgumentException("candidate_generation_invalid")
+    }
+    if (!skillReplacementPolicy.isEmpty() || skillPreservationContract.isSome()) {
+        if (skillReplacementPolicy != "reviewed-semantic-v1" || skillOperation != "replace" ||
+            !classification.skillEligible || classification.rulesEligible || classification.knowledgeEligible) {
+            throw IllegalArgumentException("skill_preservation_policy_invalid")
+        }
+        let baseValue = match (base) { case Some(item) => item
+            case None => throw IllegalArgumentException("skill_preservation_baseline_mismatch") }
+        let contract = match (skillPreservationContract) { case Some(item) => item
+            case None => throw IllegalArgumentException("skill_preservation_contract_invalid") }
+        validateTeacherSkillPreservationContract(contract, buildTeacherFailureAssetReplaceBaseline("skill",
+            skillId, skillExpectedOldHash, baseValue.skillsAssets), baseValue.compositeHash, contract.fixtureIds)
     }
     let lanes = ArrayList<String>()
     if (classification.knowledgeEligible) { lanes.add("knowledge") }
@@ -484,7 +498,9 @@ public func generateTeacherFailureAssetProposals(classification: TeacherFailureA
         } else { None<TeacherFailureAssetReplaceBaseline> }
         let request = TeacherFailureAssetGenerationRequest(classification.failureEvidenceHash,
             classification.classificationEvidenceHash, lane, gapDescription,
-            operation: operation, baseline: baseline)
+            operation: operation, baseline: baseline,
+            preservationPolicy: if (lane == "skill") { skillReplacementPolicy } else { "" },
+            preservationContract: if (lane == "skill") { skillPreservationContract } else { None<TeacherSkillPreservationContract> })
         _ = renderTeacherFailureAssetGenerationRequest(request)
         let proposal = parseTeacherFailureAssetGenerationResponseForRequest(generator.generate(request), request)
         if (proposal.lane != lane || contents.contains(proposal.content)) {
@@ -493,4 +509,13 @@ public func generateTeacherFailureAssetProposals(classification: TeacherFailureA
         contents.add(proposal.content); results.add(proposal)
     }
     results.toArray()
+}
+
+func parseTeacherFailureAssetGenerationResponseBoundedForPreservation(raw: String): TeacherFailureAssetGenerationResponse {
+    if (raw.toArray().size > 32768) { throw IllegalArgumentException("candidate_generation_invalid") }
+    let proposal = parseTeacherFailureAssetGenerationResponseBounded(raw, true)
+    if (raw != renderTeacherFailureAssetGenerationResponse(proposal)) {
+        throw IllegalArgumentException("candidate_generation_invalid")
+    }
+    proposal
 }
