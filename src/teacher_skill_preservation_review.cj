@@ -297,7 +297,9 @@ public func parseTeacherSkillSemanticDraft(raw: String, base: TeacherContextBase
 
 func teacherPreservationRead(allowedRoot: String, path: String, maxBytes!: Int64 = 131072): String {
     let input = teacherResolveArtifactInput(allowedRoot, path)
-    let bytes = File.readFrom(Path(input))
+    let bytes = try { File.readFrom(Path(input)) } catch (_: Exception) {
+        throw IllegalArgumentException("skill_preservation_artifact_invalid")
+    }
     if (bytes.size > maxBytes) { throw IllegalArgumentException("skill_preservation_payload_too_large") }
     try { String.fromUtf8(bytes) } catch (_: Exception) { throw IllegalArgumentException("invalid_response_encoding") }
 }
@@ -340,7 +342,9 @@ func writeTeacherSkillSemanticDraft(request: TeacherFailureAssetGenerationReques
             throw IllegalArgumentException("skill_preservation_draft_mismatch")
         }
         rename(Path(stage), to: target, overwrite: false); created = false
-    } finally {
+    } catch (e: IllegalArgumentException) { throw e }
+    catch (_: Exception) { throw IllegalArgumentException("skill_preservation_artifact_invalid") }
+    finally {
         if (created) { try { teacherRemoveCreatedArtifactStage(output, stage) } catch (_: Exception) {} }
     }
     "sha256:${teacherStableHash(raw)}"
