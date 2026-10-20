@@ -153,6 +153,16 @@ private func failureGeneratorPrompt(raw: String, request: TeacherFailureAssetGen
         "Keep title exactly equal to the trusted baseline and set scope exactly to baseline applicability. " +
         "Set trigger to a non-empty reusable trigger condition and priority to an integer from 0 through 1000. "
     }
+    if (request.preservationPolicy == "reviewed-semantic-v1") {
+        return common + "This is an explicit reviewed-semantic-v1 Skill replacement. ${laneContract}" +
+            "Rewrite only the procedure. Preserve every legacy obligation and add every new obligation in the " +
+            "trusted preservationContract, including exceptions, numerical domains and boundary examples. " +
+            "The full baseline is evidence; the contract records the reviewed coverage requirements. " +
+            "A compact rewrite must retain all capabilities, not merely mention an umbrella topic. " +
+            "Do not claim review or approval; the output is a draft pending separate native fixture validation " +
+            "and per-obligation reviewer text witnesses. Keep the complete resulting procedure within the " +
+            "unchanged whole-view budget described in gapDescription. Request:\n${raw}"
+    }
     common + "This is a replace operation. ${laneContract}" +
         "Keep the complete baseline content byte-for-byte as the response content prefix, then append two newlines " +
         "and only the reusable guidance required by gapDescription. Never delete, rewrite, reorder, or summarize " +

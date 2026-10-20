@@ -34,13 +34,18 @@ public class TeacherFailureAssetGenerationRequest {
     public let gapDescription: String
     public let operation: String
     public let baseline: ?TeacherFailureAssetReplaceBaseline
+    public let preservationPolicy: String
+    public let preservationContract: ?TeacherSkillPreservationContract
     public init(failureEvidenceHash: String, classificationEvidenceHash: String, lane: String,
         gapDescription: String, operation!: String = "add",
-        baseline!: ?TeacherFailureAssetReplaceBaseline = None<TeacherFailureAssetReplaceBaseline>) {
+        baseline!: ?TeacherFailureAssetReplaceBaseline = None<TeacherFailureAssetReplaceBaseline>,
+        preservationPolicy!: String = "",
+        preservationContract!: ?TeacherSkillPreservationContract = None<TeacherSkillPreservationContract>) {
         this.failureEvidenceHash = failureEvidenceHash
         this.classificationEvidenceHash = classificationEvidenceHash
         this.lane = lane; this.gapDescription = gapDescription; this.operation = operation
-        this.baseline = baseline
+        this.baseline = baseline; this.preservationPolicy = preservationPolicy
+        this.preservationContract = preservationContract
     }
 }
 
@@ -257,6 +262,9 @@ public func buildTeacherFailureAssetReplaceBaseline(lane: String, assetId: Strin
 }
 
 public func renderTeacherFailureAssetGenerationRequest(value: TeacherFailureAssetGenerationRequest): String {
+    let semantic = !value.preservationPolicy.isEmpty() || value.preservationContract.isSome()
+    if (semantic && (value.preservationPolicy != "reviewed-semantic-v1" || value.lane != "skill" ||
+        value.operation != "replace")) { throw IllegalArgumentException("skill_preservation_policy_invalid") }
     if (!["knowledge", "skill", "rules"].contains(value.lane) ||
         value.failureEvidenceHash.toRuneArray().size != 64 ||
         value.classificationEvidenceHash.toRuneArray().size != 64 ||
@@ -284,6 +292,23 @@ public func renderTeacherFailureAssetGenerationRequest(value: TeacherFailureAsse
     }
     if (baseline.lane != value.lane || value.lane == "knowledge") {
         throw IllegalArgumentException("candidate_replace_baseline_invalid")
+    }
+    if (semantic) {
+        let contract = match (value.preservationContract) {
+            case Some(item) => item
+            case None => throw IllegalArgumentException("skill_preservation_contract_invalid")
+        }
+        validateTeacherSkillPreservationContract(contract, baseline, contract.baseCompositeHash, contract.fixtureIds)
+        let raw = "{\"schemaVersion\":\"teacher-failure-asset-generation-request-v3\"," +
+            "\"failureEvidenceHash\":\"${value.failureEvidenceHash}\"," +
+            "\"classificationEvidenceHash\":\"${value.classificationEvidenceHash}\"," +
+            "\"lane\":\"skill\",\"gapDescription\":\"${teacherGenerationEscape(value.gapDescription)}\"," +
+            "\"operation\":\"replace\",\"baseline\":${renderTeacherFailureAssetReplaceBaseline(baseline)}," +
+            "\"preservationPolicy\":\"reviewed-semantic-v1\"," +
+            "\"preservationContractHash\":\"${teacherSkillPreservationContractHash(contract)}\"," +
+            "\"preservationContract\":${renderTeacherSkillPreservationContract(contract)}}"
+        if (raw.toArray().size > 196608) { throw IllegalArgumentException("skill_preservation_payload_too_large") }
+        return raw
     }
     let rendered = "{\"schemaVersion\":\"teacher-failure-asset-generation-request-v2\"," +
         "\"failureEvidenceHash\":\"${value.failureEvidenceHash}\"," +
@@ -315,6 +340,19 @@ public func parseTeacherFailureAssetGenerationRequest(raw: String): TeacherFailu
                 teacherGenerationString(object, "classificationEvidenceHash"),
                 teacherGenerationString(object, "lane"), teacherGenerationString(object, "gapDescription"),
                 operation: "replace", baseline: Some<TeacherFailureAssetReplaceBaseline>(baseline))
+        } else if (schema == "teacher-failure-asset-generation-request-v3" && object.getFields().size == 10) {
+            let baseline = teacherGenerationBaselineFromObject(object.get("baseline").getOrThrow().asObject())
+            let contract = teacherSkillPreservationContractFromObject(object.get("preservationContract").getOrThrow().asObject())
+            if (teacherGenerationString(object, "preservationContractHash") != teacherSkillPreservationContractHash(contract)) {
+                throw IllegalArgumentException("skill_preservation_contract_invalid")
+            }
+            TeacherFailureAssetGenerationRequest(teacherGenerationString(object, "failureEvidenceHash"),
+                teacherGenerationString(object, "classificationEvidenceHash"),
+                teacherGenerationString(object, "lane"), teacherGenerationString(object, "gapDescription"),
+                operation: teacherGenerationString(object, "operation"),
+                baseline: Some<TeacherFailureAssetReplaceBaseline>(baseline),
+                preservationPolicy: teacherGenerationString(object, "preservationPolicy"),
+                preservationContract: Some<TeacherSkillPreservationContract>(contract))
         } else { throw IllegalArgumentException("candidate_generation_invalid") }
         if (raw != renderTeacherFailureAssetGenerationRequest(value)) {
             throw IllegalArgumentException("candidate_generation_invalid")
@@ -384,6 +422,15 @@ public func parseTeacherFailureAssetGenerationResponseForRequest(raw: String,
 
 public func validateTeacherFailureAssetReplacement(request: TeacherFailureAssetGenerationRequest,
     proposal: TeacherFailureAssetGenerationResponse): Unit {
+    _ = renderTeacherFailureAssetGenerationRequest(request)
+    if (request.preservationPolicy == "reviewed-semantic-v1") {
+        let baseline = request.baseline.getOrThrow()
+        if (proposal.lane != "skill" || proposal.title != baseline.title ||
+            proposal.scope != baseline.applicability || !teacherGenerationAssetTextSafe(proposal.content)) {
+            throw IllegalArgumentException("candidate_replace_preservation_invalid")
+        }
+        return
+    }
     if (request.operation == "add") { return }
     let baseline = match (request.baseline) {
         case Some(value) => value
