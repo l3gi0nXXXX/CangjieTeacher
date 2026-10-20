@@ -4,6 +4,7 @@ import cangjie_teacher.*
 import std.collection.*
 import std.fs.*
 import std.time.*
+import std.posix.chmod
 import std.unittest.testmacro.*
 import stdx.encoding.json.*
 
@@ -17,11 +18,12 @@ private func sprProposal(title: String, content: String, scope: String): Teacher
 }
 private class SprGenerator <: TeacherFailureAssetGenerator {
     public var calls: Int64 = 0
+    public var procedure = "Render bounded text using Rune boundaries. 检查中文🙂。 Reject invalid decoding."
     public func generate(request: TeacherFailureAssetGenerationRequest): String {
         calls += 1
         let baseline = request.baseline.getOrThrow()
         renderTeacherFailureAssetGenerationResponse(sprProposal(baseline.title,
-            "Render bounded text using Rune boundaries. 检查中文🙂。 Reject invalid decoding.", baseline.applicability))
+            procedure, baseline.applicability))
     }
 }
 private class SprProvider <: TeacherCommandExecutor {
@@ -185,6 +187,15 @@ public class TeacherSkillPreservationReviewTest {
             @Expect(spDiagnostic({=> _ = parseTeacherSkillSemanticDraft(modified, ctx.base)}) != "accepted", true)
         } finally { ctx.cleanup() }
     }
+    @TestCase public func spv11SemanticWholeViewBudgetRejectsBeforeFixtureCalls(): Unit {
+        let ctx = SprContext()
+        try {
+            ctx.generator.procedure = String(Array<Rune>(24500, repeat: r'x'))
+            @Expect(spDiagnostic({=> _ = ctx.build()}), "candidate_lane_budget_exceeded")
+            @Expect(ctx.executor.calls, 0)
+            @Expect(exists(Path("${ctx.root}/drafts/semantic-draft")), false)
+        } finally { ctx.cleanup() }
+    }
     @TestCase public func spv15FailedFixtureCannotPublishDraft(): Unit {
         let ctx = SprContext()
         try {
@@ -268,6 +279,33 @@ public class TeacherSkillPreservationReviewTest {
             File.writeTo(Path("${ctx.root}/preservation-review.json"), [UInt8(0xff), UInt8(0x80)])
             @Expect(spDiagnostic({=> _ = ctx.finalize("sha256:${teacherStableHash(raw)}")}), "invalid_response_encoding")
             @Expect(exists(Path("${ctx.root}/final/semantic-draft")), false)
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func spv19ChangedCurrentBaseAfterReviewCannotFinalize(): Unit {
+        let ctx = SprContext()
+        try {
+            _ = ctx.build(); let raw = ctx.review(); let draftHash = ctx.draft().draftHash
+            let path = "${ctx.root}/base/student-skills.prompt.md"
+            _ = teacherAtomicWrite(path, teacherReadUtf8File(path) + "changed base")
+            @Expect(spDiagnostic({=> _ = finalizeTeacherSkillSemanticDraft(ctx.root,
+                "${ctx.root}/drafts/semantic-draft", "${ctx.root}/base", draftHash,
+                "${ctx.root}/preservation-review.json", "sha256:${teacherStableHash(raw)}",
+                "${ctx.root}/source", "${ctx.root}/protected", "${ctx.root}/final")}), "candidate_base_composite_mismatch")
+            @Expect(exists(Path("${ctx.root}/final/semantic-draft")), false)
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func spv20ReviewReadFailureIsStableAndPublishesNothing(): Unit {
+        let ctx = SprContext()
+        try {
+            _ = ctx.build(); let raw = ctx.review()
+            let path = "${ctx.root}/preservation-review.json"
+            @Expect(chmod(path, UInt32(0o000)), 0)
+            try {
+                @Expect(spDiagnostic({=> _ = ctx.finalize("sha256:${teacherStableHash(raw)}")}),
+                    "skill_preservation_artifact_invalid")
+                @Expect(exists(Path("${ctx.root}/final/semantic-draft")), false)
+                @Expect(Directory.readFrom(Path("${ctx.root}/final")).isEmpty(), true)
+            } finally { _ = chmod(path, UInt32(0o600)) }
         } finally { ctx.cleanup() }
     }
     @TestCase public func spv20ExistingReviewAndCandidateAreImmutableConflicts(): Unit {

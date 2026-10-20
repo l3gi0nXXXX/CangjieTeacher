@@ -29,6 +29,11 @@ func spDiagnostic(action: () -> Unit): String {
     try { action(); "accepted" } catch (e: Exception) { e.message }
 }
 
+private class SpNeverCalledGenerator <: TeacherFailureAssetGenerator {
+    public var calls: Int64 = 0
+    public func generate(request: TeacherFailureAssetGenerationRequest): String { calls += 1; "{}" }
+}
+
 @Test
 public class TeacherSkillPreservationContractTest {
     @TestCase public func spv03ExplicitRequestBindsContractAndBaseline(): Unit {
@@ -53,6 +58,14 @@ public class TeacherSkillPreservationContractTest {
         }
         @Expect(spDiagnostic({=> _ = renderTeacherFailureAssetGenerationRequest(spRequest(contract: None))}),
             "skill_preservation_contract_invalid")
+        let generator = SpNeverCalledGenerator()
+        let internal = s2InternalClassification("procedure_gap", false, true, false, "missing_reusable_procedure")
+        let classification = reconcileTeacherFailureAssetClassifications(internal, internal)
+        @Expect(spDiagnostic({=> _ = generateTeacherFailureAssetProposals(classification, "Review domains", generator,
+            skillId: "numeric-review", skillOperation: "replace", skillExpectedOldHash: spHash(r'a'),
+            skillReplacementPolicy: "reviewed-semantic-v1", skillPreservationContract: Some(spContract()))}),
+            "skill_preservation_baseline_mismatch")
+        @Expect(generator.calls, 0)
         let raw = renderTeacherFailureAssetGenerationRequest(spRequest())
         @Expect(spDiagnostic({=> _ = parseTeacherFailureAssetGenerationRequest(raw.replace(
             "reviewed-semantic-v1", "provider-selected-v1"))}), "skill_preservation_policy_invalid")
