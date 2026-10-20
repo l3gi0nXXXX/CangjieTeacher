@@ -5,6 +5,7 @@ import std.collection.*
 import std.fs.*
 import std.time.*
 import std.posix.chmod
+import std.env.getVariable
 import std.unittest.testmacro.*
 import stdx.encoding.json.*
 
@@ -137,13 +138,50 @@ private class SprContext {
 
 @Test
 public class TeacherSkillPreservationReviewTest {
+    @TestCase public func spv13SdkCompilationAcceptsReviewViewAndRejectsCandidateAccess(): Unit {
+        let root = "/tmp/teacher-semantic-sdk-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path(root), recursive: true)
+            let library = canonicalize(Path("target/release/cangjie_teacher")).toString()
+            let stdx = getVariable("MAGIC_PATH").getOrThrow() +
+                "/libs/cangjie-stdx-mac-aarch64-1.0.0.1/darwin_aarch64_llvm/dynamic/stdx"
+            let fixtureRoot = canonicalize(Path("fixtures/skill_preservation_sdk_visibility")).toString()
+            let compiler = NativeTeacherCommandExecutor()
+            let positive = compiler.execute(TeacherCommandSpec("cjc", ["--import-path", library,
+                "--import-path", stdx, "--output-type", "staticlib", "-o", "${root}/positive.a", "${fixtureRoot}/positive.cj"],
+                root, timeoutMillis: 60000))
+            @Expect(positive.timedOut, false); @Expect(positive.exitCode, 0)
+            let negative = compiler.execute(TeacherCommandSpec("cjc", ["--import-path", library,
+                "--import-path", stdx, "--output-type", "staticlib", "-o", "${root}/negative.a", "${fixtureRoot}/negative.cj"],
+                root, timeoutMillis: 60000))
+            @Expect(negative.timedOut, false); @Expect(negative.exitCode != 0, true)
+            @Expect(negative.output.contains("can not access field 'candidate'"), true)
+            @Expect(exists(Path("${root}/negative.a")), false)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
     @TestCase public func spv13DraftCannotBeApprovedAsCandidate(): Unit {
         let ctx = SprContext()
         try {
             let built = ctx.build()
             @Expect(built.candidateSetV2.isNone(), true)
-            @Expect(ctx.draft().candidate.skills.count, ctx.base.skillsCount)
+            @Expect(ctx.draft().status, "pending_preservation_review")
+            @Expect(ctx.draft().skillCount, ctx.base.skillsCount)
             @Expect(exists(Path("${ctx.root}/drafts/semantic-draft/candidate-set-manifest.json")), false)
+            let payload = JsonValue.fromStr(teacherReadUtf8File("${ctx.root}/drafts/semantic-draft/draft.json").trimAscii()).asObject()
+            let evidence = payload.get("candidateEvidence").getOrThrow().asString().getValue()
+            let metadata = JsonValue.fromStr(evidence).asObject()
+            @Expect(metadata.get("schemaVersion").getOrThrow().asString().getValue(), "teacher-skill-semantic-evidence-v1")
+            @Expect(metadata.get("validationLevel").getOrThrow().asString().getValue(), "pending_preservation_review")
+            for (lane in ["rules", "skills", "knowledge", "audit"]) { Directory.create(Path("${ctx.root}/unwrapped/${lane}"), recursive: true) }
+            for (item in payload.get("files").getOrThrow().asArray().getItems()) {
+                let file = item.asObject()
+                _ = teacherAtomicWrite("${ctx.root}/unwrapped/${file.get("path").getOrThrow().asString().getValue()}",
+                    file.get("content").getOrThrow().asString().getValue())
+            }
+            _ = teacherAtomicWrite("${ctx.root}/unwrapped/candidate-set-manifest.json", evidence + "\n")
+            @Expect(spDiagnostic({=> _ = parseTeacherContextCandidateSetDirectoryV2(ctx.root,
+                "${ctx.root}/unwrapped", baseContextRoot: "${ctx.root}/base")}), "candidate_set_schema_invalid")
+
             @Expect(spDiagnostic({=> _ = approveTeacherContextCandidateSetV2(ctx.root,
                 "${ctx.root}/drafts/semantic-draft", "${ctx.root}/source", "${ctx.root}/protected", "${ctx.root}/base",
                 "approve", "reviewer", "review", "2026-10-20T00:00:00Z")}), "candidate_set_schema_invalid")
@@ -355,7 +393,7 @@ public class TeacherSkillPreservationReviewTest {
             let result = revalidateTeacherContextCandidateSetV2(TeacherContextCandidateCombineRequestV2(ctx.root,
                 ["${ctx.root}/final/semantic-draft"], "${ctx.root}/base", ctx.closure, sprFixtures(), ctx.executor,
                 "semantic-revalidated", "${ctx.root}/revalidated"))
-            @Expect(result.skills.hash, ctx.draft().candidate.skills.hash)
+            @Expect(result.skills.hash, ctx.draft().modelViewHash)
             let path = "${ctx.root}/revalidated/semantic-revalidated/skills/${ctx.contract.assetId}"
             @Expect(parseTeacherContextAssetOperation(teacherReadUtf8File("${path}/operation.json").trimAscii()).preservationPolicy,
                 "reviewed-semantic-v1")

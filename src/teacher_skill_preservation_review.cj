@@ -193,12 +193,18 @@ func teacherValidateSkillPreservationFiles(files: Array<TeacherArtifactFile>, id
 public class TeacherSkillSemanticDraft {
     public let generationRequest: TeacherFailureAssetGenerationRequest
     public let proposal: TeacherFailureAssetGenerationResponse
-    public let candidate: TeacherContextCandidateSetV2
+    // Keep fixture evidence inside the review/finalization boundary. A draft
+    // must never supply a standard candidate to an external SDK exporter.
+    internal let candidate: TeacherContextCandidateSetV2
+    public let status: String = "pending_preservation_review"
+    public let skillCount: Int64
+    public let modelViewHash: String
     public let draftHash: String
     init(generationRequest: TeacherFailureAssetGenerationRequest, proposal: TeacherFailureAssetGenerationResponse,
         candidate: TeacherContextCandidateSetV2, draftHash: String) {
         this.generationRequest = generationRequest; this.proposal = proposal
-        this.candidate = candidate; this.draftHash = draftHash
+        this.candidate = candidate; this.skillCount = candidate.skills.count
+        this.modelViewHash = candidate.skills.hash; this.draftHash = draftHash
     }
 }
 
@@ -209,6 +215,53 @@ private func teacherPreservationAllFiles(candidate: TeacherContextCandidateSetV2
         for (file in files) { out.add(TeacherArtifactFile("${prefix}/${file.path}", file.content)) }
     }
     out.toArray()
+}
+
+// Pending evidence uses a distinct schema/hash and is never a normal candidate
+// manifest, even if an external consumer unwraps the draft's file array.
+private func teacherPreservationDraftCandidateEvidence(candidate: TeacherContextCandidateSetV2): String {
+    let canonical = renderTeacherContextCandidateSetManifestV2(candidate)
+    let parts = canonical.split(",\"candidateSetHash\":")
+    if (parts.size != 2) { throw IllegalArgumentException("skill_preservation_draft_invalid") }
+    let schema = if (candidate.skillProjectionPolicy == "full-skill-v1") {
+        "teacher-student-context-candidate-set-v2"
+    } else { "teacher-student-context-candidate-set-v3" }
+    let kind = if (candidate.validationLevel == "student_validated") { "student_completion_non_humaneval" }
+        else if (candidate.validationLevel == "scaffold_contract") { "fake_contract" }
+        else { throw IllegalArgumentException("skill_preservation_draft_invalid") }
+    let prefix = parts[0].replace("\"schemaVersion\":\"${schema}\"",
+        "\"schemaVersion\":\"teacher-skill-semantic-evidence-v1\"").replace(
+        "\"validationLevel\":\"${candidate.validationLevel}\"", "\"validationLevel\":\"pending_preservation_review\"") +
+        ",\"fixtureExecutorKind\":\"${kind}\""
+    prefix + ",\"draftEvidenceHash\":\"sha256:${teacherStableHash(prefix + "}")}\"}"
+}
+
+private func teacherPreservationParseDraftEvidence(raw: String, rules: Array<TeacherArtifactFile>,
+    skills: Array<TeacherArtifactFile>, knowledge: Array<TeacherArtifactFile>, audit: Array<TeacherArtifactFile>,
+    base: TeacherContextBaseStateV2): TeacherContextCandidateSetV2 {
+    let object = JsonValue.fromStr(raw).asObject()
+    if (teacherPreservationString(object, "schemaVersion") != "teacher-skill-semantic-evidence-v1" ||
+        teacherPreservationString(object, "validationLevel") != "pending_preservation_review") {
+        throw IllegalArgumentException("skill_preservation_draft_invalid")
+    }
+    let kind = teacherPreservationString(object, "fixtureExecutorKind")
+    let level = if (kind == "student_completion_non_humaneval") { "student_validated" }
+        else if (kind == "fake_contract") { "scaffold_contract" }
+        else { throw IllegalArgumentException("skill_preservation_draft_invalid") }
+    let schema = if (object.get("skillProjectionPolicy").isSome()) {
+        "teacher-student-context-candidate-set-v3"
+    } else { "teacher-student-context-candidate-set-v2" }
+    let parts = raw.split(",\"draftEvidenceHash\":")
+    let suffix = ",\"fixtureExecutorKind\":\"${kind}\""
+    if (parts.size != 2 || !parts[0].endsWith(suffix)) { throw IllegalArgumentException("skill_preservation_draft_invalid") }
+    let runes = parts[0].toRuneArray()
+    let prefix = String(runes[..runes.size - suffix.toRuneArray().size]).replace(
+        "\"schemaVersion\":\"teacher-skill-semantic-evidence-v1\"", "\"schemaVersion\":\"${schema}\"").replace(
+        "\"validationLevel\":\"pending_preservation_review\"", "\"validationLevel\":\"${level}\"")
+    let canonical = prefix + ",\"candidateSetHash\":\"sha256:${teacherStableHash(prefix + "}")}\"}"
+    let candidate = teacherParseContextCandidateFilesV2(canonical, rules, skills, knowledge, audit, Some(base))
+    if (raw != teacherPreservationDraftCandidateEvidence(candidate)) { throw IllegalArgumentException("skill_preservation_draft_invalid") }
+    candidate
 }
 
 private func teacherPreservationDraftRaw(request: TeacherFailureAssetGenerationRequest,
@@ -222,7 +275,7 @@ private func teacherPreservationDraftRaw(request: TeacherFailureAssetGenerationR
     let canonical = "{\"schemaVersion\":\"teacher-skill-semantic-draft-v1\",\"status\":\"pending_preservation_review\"," +
         "\"generationRequest\":${teacherPreservationJson(renderTeacherFailureAssetGenerationRequest(request))}," +
         "\"proposal\":${teacherPreservationJson(renderTeacherFailureAssetGenerationResponse(proposal))}," +
-        "\"candidateEvidence\":${teacherPreservationJson(renderTeacherContextCandidateSetManifestV2(candidate))}," +
+        "\"candidateEvidence\":${teacherPreservationJson(teacherPreservationDraftCandidateEvidence(candidate))}," +
         "\"files\":[${teacherJoin(rows.toArray(), ",")}]}"
     if (canonical.toArray().size > 16777216) { throw IllegalArgumentException("skill_preservation_payload_too_large") }
     canonical
@@ -258,8 +311,8 @@ public func parseTeacherSkillSemanticDraft(raw: String, base: TeacherContextBase
                 case _ => throw IllegalArgumentException("skill_preservation_draft_invalid")
             }
         }
-        let candidate = teacherParseContextCandidateFilesV2(teacherPreservationString(object, "candidateEvidence"),
-            rules.toArray(), skills.toArray(), knowledge.toArray(), audit.toArray(), Some(base))
+        let candidate = teacherPreservationParseDraftEvidence(teacherPreservationString(object, "candidateEvidence"),
+            rules.toArray(), skills.toArray(), knowledge.toArray(), audit.toArray(), base)
         if (!candidate.skills.eligible || candidate.rules.eligible || candidate.knowledge.eligible ||
             !["student_validated", "scaffold_contract"].contains(candidate.validationLevel)) {
             throw IllegalArgumentException("skill_preservation_draft_invalid")
