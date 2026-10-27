@@ -1,6 +1,8 @@
 package cangjie_teacher_test
 
 import std.fs.*
+import std.collection.*
+import stdx.encoding.json.*
 import std.env.{getVariable,setVariable}
 import std.process.launch
 import std.time.*
@@ -106,6 +108,127 @@ private func prepareFailureRoot(tag: String): (String, String, String) {
 
 @Test
 public class TeacherFailureProviderClassifierTest {
+
+    @TestCase public func r5CodexReason01CompleteTuplePromptAndCanonicalCompatibility(): Unit {
+        for ((gap, knowledge, skill, rules, reason) in [
+                ("knowledge_gap", true, false, false, "missing_versioned_fact"),
+                ("procedure_gap", false, true, false, "missing_reusable_procedure"),
+                ("rules_gap", false, false, true, "missing_global_invariant"),
+                ("knowledge_procedure_gap", true, true, false, "multiple_reusable_gaps"),
+                ("knowledge_rules_gap", true, false, true, "multiple_reusable_gaps"),
+                ("procedure_rules_gap", false, true, true, "multiple_reusable_gaps"),
+                ("all_assets_gap", true, true, true, "multiple_reusable_gaps"),
+                ("none", false, false, false, "no_reusable_gap"),
+                ("reasoning_error", false, false, false, "reasoning_only"),
+                ("translation_defect", false, false, false, "translation_defect_only"),
+                ("infrastructure_failure", false, false, false, "infrastructure_only")]) {
+            let fixture = prepareFailureRoot("r5-codex-reason-tuple")
+            try {
+                let classification = "{\"gapKind\":\"${gap}\",\"knowledgeEligible\":${knowledge}," +
+                    "\"skillEligible\":${skill},\"rulesEligible\":${rules}," +
+                    "\"classificationReasonCode\":\"${reason}\"}"
+                let provider = FailureProviderFake(classification: classification)
+                let result = executeTeacherFailureCodexClassifier(
+                    ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                    codexExecutable: "/fake/codex", timeoutMillis: 1000)
+                @Expect(result.ok, true); @Expect(provider.calls, 1)
+                let prompt = provider.observedArgs[provider.observedArgs.size - 1]
+                @Expect(prompt.contains("${gap} => (${knowledge},${skill},${rules}) / ${reason}"), true)
+                @Expect(provider.observedArgs.contains("gpt-5.6-sol"), true)
+                @Expect(provider.observedArgs.contains("read-only"), true)
+                let response = parseTeacherFailureAssetClassifierResponse(teacherReadUtf8File(fixture[2]).trimAscii())
+                @Expect(response.gapKind, gap); @Expect(response.classificationReasonCode, reason)
+                @Expect(response.knowledgeEligible, knowledge)
+                @Expect(response.skillEligible, skill); @Expect(response.rulesEligible, rules)
+            } finally { remove(Path(fixture[0]), recursive: true) }
+        }
+    }
+
+    @TestCase public func r5CodexReason02SchemaUsesExactClosedConsumerReasonSet(): Unit {
+        let fixture = prepareFailureRoot("r5-codex-reason-schema")
+        try {
+            let provider = FailureProviderFake()
+            @Expect(executeTeacherFailureCodexClassifier(
+                ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                codexExecutable: "/fake/codex", timeoutMillis: 1000).ok, true)
+            let schema = JsonValue.fromStr(teacherReadUtf8File("${fixture[0]}/failure-classification.schema.json")).asObject()
+            @Expect(schema.get("additionalProperties").getOrThrow().asBool().getValue(), false)
+            @Expect(schema.get("required").getOrThrow().asArray().getItems().size, 5)
+            let reason = schema.get("properties").getOrThrow().asObject()
+                .get("classificationReasonCode").getOrThrow().asObject()
+            @Expect(reason.get("type").getOrThrow().asString().getValue(), "string")
+            match (reason.get("enum")) {
+                case Some(value) =>
+                    let items = value.asArray().getItems()
+                    let actual = HashSet<String>()
+                    for (item in items) { actual.add(item.asString().getValue()) }
+                    @Expect(items.size, 8); @Expect(actual.size, 8)
+                    for (label in ["missing_versioned_fact", "missing_reusable_procedure", "missing_global_invariant",
+                            "multiple_reusable_gaps", "reasoning_only", "translation_defect_only",
+                            "infrastructure_only", "no_reusable_gap"]) { @Expect(actual.contains(label), true) }
+                case None => @Expect(false, true)
+            }
+        } finally { remove(Path(fixture[0]), recursive: true) }
+    }
+
+    @TestCase public func r5CodexReason03InvalidReasonsAndMismatchedPairsStayRejected(): Unit {
+        for ((gap, reason) in [("reasoning_error", "reasoning_error"),
+                ("reasoning_error", "supplied_reusable_procedure_not_applied"),
+                ("rules_gap", "reasoning_only")]) {
+            let fixture = prepareFailureRoot("r5-codex-reason-rejection")
+            try {
+                let rules = gap == "rules_gap"
+                let classification = "{\"gapKind\":\"${gap}\",\"knowledgeEligible\":false," +
+                    "\"skillEligible\":false,\"rulesEligible\":${rules}," +
+                    "\"classificationReasonCode\":\"${reason}\"}"
+                let provider = FailureProviderFake(classification: classification)
+                let result = executeTeacherFailureCodexClassifier(
+                    ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                    codexExecutable: "/fake/codex", timeoutMillis: 1000)
+                @Expect(result.ok, false); @Expect(result.diagnostic, "classification_eligibility_invalid")
+                @Expect(provider.calls, 1); @Expect(exists(Path(fixture[2])), false)
+            } finally { remove(Path(fixture[0]), recursive: true) }
+        }
+    }
+
+    @TestCase public func r5CodexReason04LongUnicodeAuthorityIsPreserved(): Unit {
+        let fixture = prepareFailureRoot("r5-codex-reason-中文🙂")
+        try {
+            let builder = StringBuilder()
+            for (_ in 0..700) { builder.append("中文🙂") }
+            let authority = builder.toString()
+            @Expect(authority.toArray().size, 7000)
+            let raw = renderTeacherFailureAssetClassifierRequest(TeacherFailureAssetClassifierRequest(
+                "f08453591302a46c4acc04c43d9bdf456679fae27b354bbca7ebecb194c1e773",
+                "public diagnostic 中文🙂", "public summary", authority))
+            _ = teacherAtomicWrite(fixture[1], raw + "\n")
+            let provider = FailureProviderFake()
+            @Expect(executeTeacherFailureCodexClassifier(
+                ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                codexExecutable: "/fake/codex", timeoutMillis: 1000).ok, true)
+            let prompt = provider.observedArgs[provider.observedArgs.size - 1]
+            @Expect(prompt.endsWith(raw), true); @Expect(prompt.contains(authority), true)
+            @Expect(provider.calls, 1)
+        } finally { remove(Path(fixture[0]), recursive: true) }
+    }
+
+    @TestCase public func r5CodexReason05MalformedBinaryAndOversizeOutputsStayDistinct(): Unit {
+        let oversized = String(Array<Rune>(90000, repeat: r'中'))
+        for ((mode, classification, diagnostic) in [
+                ("malformed", failureRulesJson(), "malformed_json"),
+                ("invalid_utf8", failureRulesJson(), "invalid_response_encoding"),
+                ("ok", oversized, "classifier_output_too_large")]) {
+            let fixture = prepareFailureRoot("r5-codex-reason-output-boundary")
+            try {
+                let provider = FailureProviderFake(mode: mode, classification: classification)
+                let result = executeTeacherFailureCodexClassifier(
+                    ["--request", fixture[1], "--output", fixture[2]], executor: provider,
+                    codexExecutable: "/fake/codex", timeoutMillis: 1000)
+                @Expect(result.ok, false); @Expect(result.diagnostic, diagnostic)
+                @Expect(provider.calls, 1); @Expect(exists(Path(fixture[2])), false)
+            } finally { remove(Path(fixture[0]), recursive: true) }
+        }
+    }
     // SCHEMA-01/02: send the complete contract and continue rejecting invented aliases.
     @TestCase public func r7Schema01PromptListsEverySealedClassificationTuple(): Unit {
         for ((gap, knowledge, skill, rules, reason) in [

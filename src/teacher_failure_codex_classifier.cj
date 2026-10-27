@@ -153,6 +153,17 @@ private func failureCodexSeal(hash: String, raw: String): String {
 }
 
 private func failureClassifierPrompt(request: String): String {
+    let decisions = "knowledge_gap => (true,false,false) / missing_versioned_fact\n" +
+        "procedure_gap => (false,true,false) / missing_reusable_procedure\n" +
+        "rules_gap => (false,false,true) / missing_global_invariant\n" +
+        "knowledge_procedure_gap => (true,true,false) / multiple_reusable_gaps\n" +
+        "knowledge_rules_gap => (true,false,true) / multiple_reusable_gaps\n" +
+        "procedure_rules_gap => (false,true,true) / multiple_reusable_gaps\n" +
+        "all_assets_gap => (true,true,true) / multiple_reusable_gaps\n" +
+        "none => (false,false,false) / no_reusable_gap\n" +
+        "reasoning_error => (false,false,false) / reasoning_only\n" +
+        "translation_defect => (false,false,false) / translation_defect_only\n" +
+        "infrastructure_failure => (false,false,false) / infrastructure_only\n"
     "Classify this sanitized Cangjie Student failure. Return only the requested JSON object. " +
     "Choose exactly one valid gapKind/eligibility/reason combination. Reusable missing facts use " +
     "knowledge_gap/missing_versioned_fact; reusable procedures use procedure_gap/missing_reusable_procedure; " +
@@ -161,12 +172,15 @@ private func failureClassifierPrompt(request: String): String {
     "timeout, protocol, runner, or environment failures. Classify the root cause, not a surfaced compiler symptom. " +
     "A fact already supplied by the authority is not missing knowledge. If the supplied syntax fact is known and " +
     "the failure violates an evaluator-owned completion-only boundary, use rules_gap/missing_global_invariant only. " +
+    "Use the exact field names and enum tokens in this output schema; do not invent aliases:\n" +
+    failureCodexSchema() + "\nLegal decisions: gapKind => " +
+    "(knowledgeEligible,skillEligible,rulesEligible) / classificationReasonCode:\n" + decisions +
     "Never reveal case identifiers, hidden tests, reference " +
     "solutions, credentials, or local paths. Request:\n${request}"
 }
 
 private func failureCodexSchema(): String {
-    "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"gapKind\",\"knowledgeEligible\",\"skillEligible\",\"rulesEligible\",\"classificationReasonCode\"],\"properties\":{\"gapKind\":{\"type\":\"string\",\"enum\":[\"knowledge_gap\",\"procedure_gap\",\"rules_gap\",\"knowledge_procedure_gap\",\"knowledge_rules_gap\",\"procedure_rules_gap\",\"all_assets_gap\",\"none\",\"reasoning_error\",\"translation_defect\",\"infrastructure_failure\"]},\"knowledgeEligible\":{\"type\":\"boolean\"},\"skillEligible\":{\"type\":\"boolean\"},\"rulesEligible\":{\"type\":\"boolean\"},\"classificationReasonCode\":{\"type\":\"string\"}}}"
+    "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"gapKind\",\"knowledgeEligible\",\"skillEligible\",\"rulesEligible\",\"classificationReasonCode\"],\"properties\":{\"gapKind\":{\"type\":\"string\",\"enum\":[\"knowledge_gap\",\"procedure_gap\",\"rules_gap\",\"knowledge_procedure_gap\",\"knowledge_rules_gap\",\"procedure_rules_gap\",\"all_assets_gap\",\"none\",\"reasoning_error\",\"translation_defect\",\"infrastructure_failure\"]},\"knowledgeEligible\":{\"type\":\"boolean\"},\"skillEligible\":{\"type\":\"boolean\"},\"rulesEligible\":{\"type\":\"boolean\"},\"classificationReasonCode\":{\"type\":\"string\",\"enum\":[\"missing_versioned_fact\",\"missing_reusable_procedure\",\"missing_global_invariant\",\"multiple_reusable_gaps\",\"reasoning_only\",\"translation_defect_only\",\"infrastructure_only\",\"no_reusable_gap\"]}}}"
 }
 
 private func failureCodexForbidden(value: String): Bool {
