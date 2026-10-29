@@ -48,7 +48,7 @@ private func teacherLeakageWindowSimilar(material: String, artifactWindow: Array
 }
 
 private func teacherLeakageLocalWindowSimilar(material: String, artifactWindow: Array<Rune>,
-    ignoredPrefixRunes: Int64): Bool {
+    ignoredPrefixRunes: Int64, inheritedMaterial: String): Bool {
     let gramSize: Int64 = if (artifactWindow.size < 24) { 3 } else { 4 }
     if (artifactWindow.size < gramSize) { return false }
     let allTotal = artifactWindow.size - gramSize + 1
@@ -78,25 +78,75 @@ private func teacherLeakageLocalWindowSimilar(material: String, artifactWindow: 
         for (start in firstGram..allTotal) {
             if (local.contains(String(artifactWindow[start..start + gramSize]))) { shared += 1 }
         }
-        if (shared * 100 >= total * 70) { return true }
+        if (shared * 100 >= total * 70) {
+            if (inheritedMaterial.isEmpty()) { return true }
+            var inheritedShared: Int64 = 0
+            if (inheritedMaterial.contains(local)) { inheritedShared = shared }
+            else {
+                // Subtract only matching evidence explained by one contiguous public span.
+                // Unmatched margins and repeated occurrences of an already public gram add no secret.
+                let localRunes = local.toRuneArray()
+                for (left in 0..=localRunes.size - gramSize) {
+                    var right = localRunes.size
+                    while (right >= left + gramSize) {
+                        let witness = String(localRunes[left..right])
+                        if (inheritedMaterial.contains(witness)) {
+                            var accounted: Int64 = 0
+                            for (start in firstGram..allTotal) {
+                                if (witness.contains(String(artifactWindow[start..start + gramSize]))) {
+                                    accounted += 1
+                                }
+                            }
+                            if (accounted > inheritedShared) { inheritedShared = accounted }
+                            break // A shorter span cannot account for more grams.
+                        }
+                        right -= 1
+                    }
+                    if (inheritedShared == shared) { break }
+                }
+            }
+            if ((shared - inheritedShared) * 100 >= total * 70) { return true }
+        }
         materialStart += 1
     }
     false
 }
 
 private func teacherProtectedArtifactSimilarWithWindowMode(material: String,
-    protectedArtifact: String, localWindow: Bool): Bool {
+    protectedArtifact: String, localWindow: Bool, inheritedMaterial!: String = ""): Bool {
     let normalizedMaterial = teacherLeakageNormalize(material)
     let normalizedArtifact = teacherLeakageNormalize(protectedArtifact)
+    // Only a verified, pre-existing context may supply inherited material. Default callers stay strict.
+    let normalizedInherited = teacherLeakageNormalize(inheritedMaterial)
     let artifactRunes = normalizedArtifact.toRuneArray()
     let artifactTokens = normalizedTokens(normalizedArtifact)
     if (artifactRunes.size < 16) {
         // A protected identifier or visible literal can be a single short
         // token. Exact reuse is still authority leakage; public vocabulary
         // such as "Rune" remains below this distinctive-token threshold.
-        return artifactRunes.size >= 8 && normalizedMaterial.contains(normalizedArtifact)
+        return artifactRunes.size >= 8 && normalizedMaterial.contains(normalizedArtifact) &&
+            (normalizedInherited.isEmpty() || !normalizedInherited.contains(normalizedArtifact))
     }
-    if (normalizedMaterial.contains(normalizedArtifact)) { return true }
+    if (normalizedMaterial.contains(normalizedArtifact)) {
+        return normalizedInherited.isEmpty() || !normalizedInherited.contains(normalizedArtifact)
+    }
+
+    // A newly copied distinctive identifier cannot hide inside a much larger public artifact.
+    if (!normalizedInherited.isEmpty()) {
+        for (token in artifactTokens) {
+            let runes = token.toRuneArray()
+            var identifier = runes.size >= 8; var structured = false
+            for (rune in runes) {
+                let letter = rune >= r'a' && rune <= r'z'
+                let digit = rune >= r'0' && rune <= r'9'
+                if (!(letter || digit || rune == r'_')) { identifier = false }
+                if (digit || rune == r'_') { structured = true }
+            }
+            // Ordinary observation words are not distinctive private identifiers.
+            if (identifier && structured && normalizedMaterial.contains(token) &&
+                !normalizedInherited.contains(token)) { return true }
+        }
+    }
 
     if (artifactTokens.size == 1 && normalizedArtifact.split(" ").size > 1) { return false }
     // Three complete distinctive tokens can bridge separate assets even when
@@ -104,9 +154,13 @@ private func teacherProtectedArtifactSimilarWithWindowMode(material: String,
     // protection while keeping the legacy single-text audit unchanged.
     let minimumTokens: Int64 = if (localWindow) { 3 } else { 4 }
     if (artifactTokens.size >= minimumTokens) {
-        var shared: Int64 = 0
-        for (token in artifactTokens) { if (normalizedMaterial.contains(token)) { shared += 1 } }
-        if (shared * 100 >= artifactTokens.size * 80) { return true }
+        var shared: Int64 = 0; var inheritedShared: Int64 = 0
+        for (token in artifactTokens) {
+            if (normalizedMaterial.contains(token)) { shared += 1 }
+            if (normalizedInherited.contains(token)) { inheritedShared += 1 }
+        }
+        if (shared * 100 >= artifactTokens.size * 80 &&
+            (normalizedInherited.isEmpty() || shared > inheritedShared)) { return true }
     }
 
     let windowSize: Int64 = if (artifactRunes.size < 24) { artifactRunes.size } else { 24 }
@@ -121,7 +175,7 @@ private func teacherProtectedArtifactSimilarWithWindowMode(material: String,
         let similar = if (localWindow) {
             teacherLeakageLocalWindowSimilar(normalizedMaterial,
                 artifactRunes[start..start + windowSize],
-                if (start == 0 && hasSchemaEnvelope) { schemaEnvelope.size } else { 0 })
+                if (start == 0 && hasSchemaEnvelope) { schemaEnvelope.size } else { 0 }, normalizedInherited)
         } else { teacherLeakageWindowSimilar(normalizedMaterial,
             artifactRunes[start..start + windowSize],
             if (start == 0 && hasSchemaEnvelope) { schemaEnvelope.size } else { 0 }) }
@@ -130,7 +184,7 @@ private func teacherProtectedArtifactSimilarWithWindowMode(material: String,
     }
     let lastSimilar = if (localWindow) {
         teacherLeakageLocalWindowSimilar(normalizedMaterial,
-            artifactRunes[last..last + windowSize], 0)
+            artifactRunes[last..last + windowSize], 0, normalizedInherited)
     } else { teacherLeakageWindowSimilar(normalizedMaterial,
         artifactRunes[last..last + windowSize], 0) }
     if (last > 0 && (last % 8) != 0 && lastSimilar) {
@@ -144,13 +198,13 @@ public func teacherProtectedArtifactSimilar(material: String, protectedArtifact:
 }
 
 public func auditCombinedTextAgainstProtectedArtifacts(lanes: Array<String>,
-    protectedArtifacts: Array<String>): LeakageAuditResult {
+    protectedArtifacts: Array<String>, inheritedMaterial!: String = ""): LeakageAuditResult {
     let violations = ArrayList<String>()
     // A lane may contain many unrelated assets. The joined local-span check
     // covers each lane and its boundaries without pooling scattered grams.
     let combined = teacherJoin(lanes, "\n")
     for (artifact in protectedArtifacts) {
-        if (teacherProtectedArtifactSimilarWithWindowMode(combined, artifact, true)) {
+        if (teacherProtectedArtifactSimilarWithWindowMode(combined, artifact, true, inheritedMaterial: inheritedMaterial)) {
             violations.add("protected_artifact_similarity")
         }
     }

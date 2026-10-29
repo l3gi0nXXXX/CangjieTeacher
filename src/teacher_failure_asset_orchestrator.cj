@@ -159,13 +159,13 @@ private func teacherAssetDirectMarkerViolations(rules: String, skills: String,
 }
 
 public func auditTeacherAssetCombinationLeakage(rules: String, skills: String, knowledge: String,
-    protectedArtifacts: Array<String>): LeakageAuditResult {
+    protectedArtifacts: Array<String>, inheritedMaterial!: String = ""): LeakageAuditResult {
     let violations = ArrayList<String>()
     for (violation in teacherAssetDirectMarkerViolations(rules, skills, knowledge)) {
         violations.add(violation)
     }
     let protected = auditCombinedTextAgainstProtectedArtifacts([rules, skills, knowledge],
-        protectedArtifacts)
+        protectedArtifacts, inheritedMaterial: inheritedMaterial)
     for (violation in protected.violations) { violations.add("combined_${violation}") }
     LeakageAuditResult(violations.isEmpty(), violations.toArray())
 }

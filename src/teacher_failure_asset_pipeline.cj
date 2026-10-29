@@ -376,8 +376,11 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
     let auditProtected = ArrayList<String>()
     for (value in sourceClosure.protectedArtifacts) { auditProtected.add(value) }
     for (value in request.base.protectedArtifacts) { auditProtected.add(value) }
+    // The base loader binds this context by hash before any candidate operation. Reusing its
+    // public spans adds no protected information; new matches and full private copies stay closed.
     let audit = auditTeacherAssetCombinationLeakage(rulesAudit, skillsAudit, knowledgeAudit,
-        auditProtected.toArray())
+        auditProtected.toArray(), inheritedMaterial: teacherJoin([
+            request.base.rulesVisible, request.base.skillsVisible, ""], "\n"))
     if (!audit.passed) { throw IllegalArgumentException("protected_asset_combination") }
 
     let candidate = sealTeacherContextCandidateSetV2(request.candidateSetId,
