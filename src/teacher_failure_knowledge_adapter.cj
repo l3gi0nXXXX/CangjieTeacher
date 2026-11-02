@@ -197,10 +197,14 @@ public class FrozenTeacherFailureKnowledgeAdapter <: TeacherFailureKnowledgeAdap
             throw IllegalArgumentException("failure_knowledge_adapter_invalid")
         }
         let visible = reference.raw + "\n"
-        let audit = auditTextAgainstProtectedArtifacts(visible, request.protectedArtifacts)
+        // Canonical schema keys and the checked lineage are protocol metadata, not new knowledge.
+        // Keep every variable reference value in both the direct and cross-lane leakage audits.
+        let auditContent = teacherJoin([reference.knowledgeCandidateHash, reference.knowledgeVersion,
+            reference.frozenCandidateManifestHash, reference.knowledgeContentHash], "\n")
+        let audit = auditTextAgainstProtectedArtifacts(auditContent, request.protectedArtifacts)
         if (!audit.passed) { throw IllegalArgumentException("protected_asset_combination") }
         TeacherFailureKnowledgeAsset(reference, [
             TeacherArtifactFile("knowledge-candidate-reference.json", visible)
-        ], visible, visible)
+        ], visible, auditContent)
     }
 }

@@ -1961,3 +1961,104 @@ public class TeacherFailureAssetOrchestratorTest {
 }
 
 private func s2CandidatePart(value:String):String{"${value.toArray().size}:${value}"}
+
+@Test public class FrozenReferenceAuditTest {
+    @TestCase public func fref01FrozenProtocolMetadataDoesNotLeakFailureContent(): Unit {
+        let failure = parseTeacherCompletionFailureInput(teacherReadUtf8File(
+            "fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
+        let first = s2InternalClassification("knowledge_gap", true, false, false, "missing_versioned_fact")
+        let classification = reconcileTeacherFailureAssetClassifications(first, first)
+        let reference = s2AtomBundle("sha256:${String(Array<Rune>(64, repeat: r'4'))}",
+            "humaneval_164_derived")[1]
+        let protection = renderTeacherCompletionFailureInput(failure)
+        let asset = FrozenTeacherFailureKnowledgeAdapter().build(classification,
+            TeacherFailureKnowledgeRequest("g-rune", "", "", reference, "", [protection]))
+        @Expect(asset.visibleContent, reference + "\n")
+        @Expect(asset.files[0].content, reference + "\n")
+        let root = "/tmp/teacher-fref-pipeline-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
+        try {
+            Directory.create(Path("${root}/exports"), recursive: true)
+            teacherCopyTree("fixtures/failure_assets_e2e/base-context", "${root}/base-context")
+            Directory.create(Path("${root}/source/sources"), recursive: true)
+            Directory.create(Path("${root}/protected"), recursive: true)
+            _ = teacherAtomicWrite("${root}/source/source-manifest.json",
+                renderTeacherContextSourceManifest(buildTeacherContextSourceManifest(
+                    "completion_failures", ["sha256:${failure.evidenceHash}"])) + "\n")
+            _ = teacherAtomicWrite("${root}/source/sources/failure.json", protection + "\n")
+            _ = teacherAtomicWrite("${root}/protected/failure.json", protection + "\n")
+            let closure = loadTeacherContextSourceClosure(root, "${root}/source", "${root}/protected")
+            let executor = S2CountingFixtureExecutor()
+            let base = s2Base(root)
+            let candidate = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure, first, first,
+                "Reusable Rune case fact", S2Generator(), [], [], executor,
+                TeacherFailureKnowledgeRequest("", "", "", reference, "", closure.protectedArtifacts),
+                FrozenTeacherFailureKnowledgeAdapter(), closure, base, "frozen-only", "unused-rule",
+                "unused-concept", "unused-skill", "add", "", "add", "", root, "${root}/exports"))
+                .candidateSetV2.getOrThrow()
+            @Expect(candidate.knowledge.visibleContent, reference + "\n")
+            @Expect(candidate.rules.visibleContent, base.rulesVisible)
+            @Expect(candidate.skills.visibleContent, base.skillsVisible)
+            @Expect(candidate.validationLevel, "scaffold_contract")
+            @Expect(executor.calls, 0)
+        } finally { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
+    }
+    @TestCase public func fref02ProtectedVersionRemainsRejected(): Unit {
+        let reference = s2AtomBundle("sha256:${String(Array<Rune>(64, repeat: r'4'))}", "independent")[1]
+            .replace("cangjie-1.0.0-synthetic", "private_orchid_9527")
+        var diagnostic = ""
+        try { _ = FrozenTeacherFailureKnowledgeAdapter().buildIndependent(
+            TeacherFailureKnowledgeRequest("", "", "", reference, "", ["private_orchid_9527"])) }
+        catch (e: Exception) { diagnostic = e.message }
+        @Expect(diagnostic, "protected_asset_combination")
+    }
+    @TestCase public func fref03ProtectedHashRemainsRejected(): Unit {
+        let hash = "sha256:${String(Array<Rune>(64, repeat: r'4'))}"
+        let reference = s2AtomBundle(hash, "independent")[1]
+        var diagnostic = ""
+        try { _ = FrozenTeacherFailureKnowledgeAdapter().buildIndependent(
+            TeacherFailureKnowledgeRequest("", "", "", reference, "", [hash])) }
+        catch (e: Exception) { diagnostic = e.message }
+        @Expect(diagnostic, "protected_asset_combination")
+    }
+    @TestCase public func fref04WholePrivateReferenceRemainsRejected(): Unit {
+        let reference = s2AtomBundle("sha256:${String(Array<Rune>(64, repeat: r'4'))}", "independent")[1]
+        var diagnostic = ""
+        try { _ = FrozenTeacherFailureKnowledgeAdapter().buildIndependent(
+            TeacherFailureKnowledgeRequest("", "", "", reference, "", [reference])) }
+        catch (e: Exception) { diagnostic = e.message }
+        @Expect(diagnostic, "protected_asset_combination")
+    }
+    @TestCase public func fref05StrictSchemaAndEncodingRemainClosed(): Unit {
+        let reference = s2AtomBundle("sha256:${String(Array<Rune>(64, repeat: r'4'))}", "independent")[1]
+        for (raw in [reference.replace("\"schemaVersion\"", "\"extra\":\"中文🙂\",\"schemaVersion\""),
+            reference.replace("\"independent\"", "\"untrusted\""), "{bad中文🙂"]) {
+            var rejected = false
+            try { _ = parseTeacherFrozenKnowledgeReference(raw) } catch (_: Exception) { rejected = true }
+            @Expect(rejected, true)
+        }
+        var encodingRejected = false
+        try { _ = String.fromUtf8([UInt8(0xff), UInt8(0xfe)]) } catch (_: Exception) { encodingRejected = true }
+        @Expect(encodingRejected, true)
+    }
+    @TestCase public func fref06CrossLanePrivateCombinationRemainsRejected(): Unit {
+        let reference = s2AtomBundle("sha256:${String(Array<Rune>(64, repeat: r'4'))}", "independent")[1]
+            .replace("cangjie-1.0.0-synthetic", "lantern")
+        let privateValue = "violet maple orchard summit lantern"
+        let asset = FrozenTeacherFailureKnowledgeAdapter().buildIndependent(
+            TeacherFailureKnowledgeRequest("", "", "", reference, "", [privateValue]))
+        @Expect(auditTeacherAssetCombinationLeakage("violet maple orchard summit", "",
+            asset.auditContent, [privateValue]).passed, false)
+    }
+    @TestCase public func fref07UnicodeValuesAndCanonicalVisibilityRemainExact(): Unit {
+        let longText = String(Array<Rune>(1024, repeat: r'中')) + "🙂"
+        let reference = s2AtomBundle("sha256:${String(Array<Rune>(64, repeat: r'4'))}", "independent")[1]
+            .replace("cangjie-1.0.0-synthetic", longText)
+        let asset = FrozenTeacherFailureKnowledgeAdapter().buildIndependent(
+            TeacherFailureKnowledgeRequest("", "", "", reference, "", []))
+        @Expect(asset.reference.knowledgeVersion, longText)
+        @Expect(asset.visibleContent, reference + "\n")
+        @Expect(asset.auditContent.contains(longText), true)
+        @Expect(auditTextAgainstProtectedArtifacts("private_orchid_9527", ["private_orchid_9527"]).passed, false)
+    }
+
+}
