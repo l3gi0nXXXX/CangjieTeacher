@@ -709,7 +709,11 @@ private func teacherV2DeriveLane(name: String, files: Array<TeacherArtifactFile>
         if (name == "skills") { expectedPaths.add("${id}/test-bundle.json") }
         let op = parseTeacherContextAssetOperation(teacherV2File(files, "${id}/operation.json").trimAscii())
         if (!op.preservationPolicy.isEmpty()) {
-            if (name != "skills" || baseCompositeHash == "none") { throw IllegalArgumentException("candidate_operation_invalid") }
+            if (baseCompositeHash == "none" ||
+                (name == "skills" && op.preservationPolicy != "reviewed-semantic-v1") ||
+                (name == "rules" && op.preservationPolicy != "reviewed-rule-semantic-v1")) {
+                throw IllegalArgumentException("candidate_operation_invalid")
+            }
             expectedPaths.add("${id}/preservation-contract.json")
             expectedPaths.add("${id}/preservation-review.json")
         }
@@ -862,6 +866,13 @@ private func teacherV2DeriveLane(name: String, files: Array<TeacherArtifactFile>
     visible = teacherContextAssetProjection(name, projectionAssets,
         skillProjectionPolicy: teacherV2SkillProjectionPolicy(manifest))
     let hash = "sha256:${teacherStableHash(visible)}"
+    if (name == "rules") { for (id in ids) {
+        let operation = parseTeacherContextAssetOperation(teacherV2File(files, "${id}/operation.json").trimAscii())
+        if (!operation.preservationPolicy.isEmpty()) {
+            teacherValidateRulePreservationFiles(files, id, operation,
+                JsonValue.fromStr(teacherV2File(files, "${id}/candidate-manifest.json").trimAscii()).asObject(), base.getOrThrow(), hash)
+        }
+    } }
     if (name == "skills") { for (id in ids) {
         let operation = parseTeacherContextAssetOperation(teacherV2File(files, "${id}/operation.json").trimAscii())
         if (!operation.preservationPolicy.isEmpty()) {
@@ -1056,9 +1067,10 @@ private func teacherV2CombineRuleFromFiles(files: Array<TeacherArtifactFile>, id
             teacherV2String(object, "scope"), teacherV2Int(object, "priority"),
             teacherV2String(object, "sourceEvidenceKind"), sourceHash,
             TeacherRuleTestBundle(executions))
-        let operation = TeacherContextAssetOperation("rules", id,
+        let original = parseTeacherContextAssetOperation(operationRaw)
+        let operation = if (!original.preservationPolicy.isEmpty()) { original } else { TeacherContextAssetOperation("rules", id,
             teacherV2String(operationObject, "operation"),
-            teacherV2String(operationObject, "expectedOldHash"), candidate.canonicalHash)
+            teacherV2String(operationObject, "expectedOldHash"), candidate.canonicalHash) }
         (candidate, operation)
     } catch (e: IllegalArgumentException) { throw e }
     catch (_: Exception) { throw IllegalArgumentException("candidate_lane_hash_mismatch") }
@@ -1233,9 +1245,18 @@ public func revalidateTeacherContextCandidateSetV2(
     let files = ArrayList<TeacherArtifactFile>(); var finalAssets = base.rulesAssets
     for (id in sortedIds) {
         let rebuilt = teacherV2CombineRuleFromFiles(candidate.rules.files, id, executions)
-        let operation = buildTeacherContextAssetOperation("rules", id, rebuilt[1].operation,
+        let checked = buildTeacherContextAssetOperation("rules", id, rebuilt[1].operation,
             rebuilt[1].expectedOldHash, rebuilt[0].canonicalHash, base.rulesAssets)
+        let operation = if (!rebuilt[1].preservationPolicy.isEmpty()) {
+            if (rebuilt[1].newHash != checked.newHash) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
+            rebuilt[1]
+        } else { checked }
         for (file in teacherRuleCandidateArtifactFiles(rebuilt[0], operation)) { files.add(file) }
+        if (!operation.preservationPolicy.isEmpty()) {
+            for (leaf in ["preservation-contract.json", "preservation-review.json"]) {
+                files.add(TeacherArtifactFile("${id}/${leaf}", teacherV2File(candidate.rules.files, "${id}/${leaf}")))
+            }
+        }
         let single = renderTeacherAgentsMarkdown([rebuilt[0]])
         let fragment = String(single.toRuneArray()["# Student Rules\n".toRuneArray().size..])
         finalAssets = applyTeacherContextAssetOperation(finalAssets, operation, fragment,
@@ -1439,6 +1460,17 @@ public func combineTeacherContextCandidateSetsV2(
             priority: teacherV2Int(oldManifest, "priority"))
     }
     let projectedVisible = teacherContextAssetProjection("rules", projectedAssets)
+    // A sibling merge changes the reviewed model view. Reject a stale review
+    // before executing any new fixture instead of carrying it to a new view.
+    for (entry in sourceRules) {
+        let operation = parseTeacherContextAssetOperation(teacherV2File(entry[0], "${entry[1]}/operation.json").trimAscii())
+        if (!operation.preservationPolicy.isEmpty()) {
+            let review = parseTeacherRulePreservationReview(teacherV2File(entry[0], "${entry[1]}/preservation-review.json").trimAscii())
+            if (review.modelViewHash != "sha256:${teacherStableHash(projectedVisible)}") {
+                throw IllegalArgumentException("rule_preservation_review_mismatch")
+            }
+        }
+    }
     let executions = executeTeacherAssetFixtureBundle(request.fixtures, request.fixtureExecutor,
         buildTeacherAssetValidationTarget("rules", projectedVisible, base.compositeHash, identity))
     if (!teacherV2CombineExecutionsPassed(executions)) {
@@ -1448,9 +1480,18 @@ public func combineTeacherContextCandidateSetsV2(
     let files = ArrayList<TeacherArtifactFile>(); var finalAssets = base.rulesAssets
     for (entry in sourceRules) {
         let rebuilt = teacherV2CombineRuleFromFiles(entry[0], entry[1], executions)
-        let operation = buildTeacherContextAssetOperation("rules", entry[1], rebuilt[1].operation,
+        let checked = buildTeacherContextAssetOperation("rules", entry[1], rebuilt[1].operation,
             rebuilt[1].expectedOldHash, rebuilt[0].canonicalHash, base.rulesAssets)
+        let operation = if (!rebuilt[1].preservationPolicy.isEmpty()) {
+            if (rebuilt[1].newHash != checked.newHash) { throw IllegalArgumentException("candidate_test_evidence_invalid") }
+            rebuilt[1]
+        } else { checked }
         for (file in teacherRuleCandidateArtifactFiles(rebuilt[0], operation)) { files.add(file) }
+        if (!operation.preservationPolicy.isEmpty()) {
+            for (leaf in ["preservation-contract.json", "preservation-review.json"]) {
+                files.add(TeacherArtifactFile("${entry[1]}/${leaf}", teacherV2File(entry[0], "${entry[1]}/${leaf}")))
+            }
+        }
         let single = renderTeacherAgentsMarkdown([rebuilt[0]])
         let fragment = String(single.toRuneArray()["# Student Rules\n".toRuneArray().size..])
         finalAssets = applyTeacherContextAssetOperation(finalAssets, operation, fragment,
@@ -1598,4 +1639,16 @@ func teacherRebindSkillCandidateFilesV2(candidate: TeacherContextCandidateSetV2,
         candidate.knowledgeTargetVersion, candidate.auditFiles, skillProjectionPolicy: candidate.skillProjectionPolicy)
     teacherParseContextCandidateFilesV2(renderTeacherContextCandidateSetManifestV2(sealed),
         sealed.rules.files, files, sealed.knowledge.files, sealed.auditFiles, Some(base))
+}
+
+func teacherRebindRuleCandidateFilesV2(candidate: TeacherContextCandidateSetV2,
+    files: Array<TeacherArtifactFile>, base: TeacherContextBaseStateV2): TeacherContextCandidateSetV2 {
+    let rules = TeacherContextLaneV2(true, candidate.rules.hash, teacherContextLaneTreeHashV2(files),
+        candidate.rules.count, candidate.rules.lineage, candidate.rules.visibleContent, files)
+    let sealed = teacherSealContextCandidateSetV2(candidate.candidateSetId, candidate.baseCompositeHash,
+        candidate.validationLevel, candidate.sourceEvidenceManifestHash, candidate.classificationManifestHash,
+        candidate.sourceClosureHash, candidate.protectedClosureHash, rules, candidate.skills, candidate.knowledge,
+        candidate.knowledgeTargetVersion, candidate.auditFiles, skillProjectionPolicy: candidate.skillProjectionPolicy)
+    teacherParseContextCandidateFilesV2(renderTeacherContextCandidateSetManifestV2(sealed),
+        files, sealed.skills.files, sealed.knowledge.files, sealed.auditFiles, Some(base))
 }

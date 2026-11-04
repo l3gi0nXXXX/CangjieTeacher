@@ -28,6 +28,16 @@ private class RrGenerator <: TeacherFailureAssetGenerator {
         renderTeacherFailureAssetGenerationResponse(rrProposal(request.baseline.getOrThrow()))
     }
 }
+private class RrSiblingGenerator <: TeacherFailureAssetGenerator {
+    public func generate(request: TeacherFailureAssetGenerationRequest): String {
+        let evidence = "{\"schemaVersion\":\"teacher-failure-asset-generation-response-v1\",\"lane\":\"rules\"," +
+            "\"title\":\"Sibling contract\",\"content\":\"Preserve distinct checked control data.\"," +
+            "\"trigger\":\"Control data review\",\"scope\":\"Reusable control data\",\"priority\":90}"
+        renderTeacherFailureAssetGenerationResponse(TeacherFailureAssetGenerationResponse("rules", "Sibling contract",
+            "Preserve distinct checked control data.", "Control data review", "Reusable control data", 90,
+            "sha256:${teacherStableHash(evidence)}"))
+    }
+}
 private class RrProvider <: TeacherCommandExecutor {
     public let mode: String
     public var prompt = ""
@@ -52,6 +62,7 @@ private class RrExecutor <: TeacherAssetFixtureExecutor {
     public var calls: Int64 = 0
     public var fail = false
     public var mismatchedIdentity = false
+    public var changedCompletion = false
     private let identity = sealTeacherValidationIdentity("codex", "gpt-5.6-sol", "claude-code-2.1.0",
         "sha256:${teacherStableHash("rule-semantic-fake-runtime")}", "sha256:${teacherStableHash("rule-semantic-fake-control")}",
         "sha256:${teacherStableHash("rule-semantic-fake-prompt")}")
@@ -63,7 +74,7 @@ private class RrExecutor <: TeacherAssetFixtureExecutor {
         calls += 1
         let actual = if (fail) { "failed" } else { fixture.expectedEvidence }
         let transcript = buildTeacherStudentValidationTranscript(fixture, target, actual,
-            "sha256:${teacherStableHash("fake-${fixture.fixtureId}")}", if (fail) { 1 } else { 0 })
+            "sha256:${teacherStableHash(if (changedCompletion) { "changed-${fixture.fixtureId}" } else { "fake-${fixture.fixtureId}" })}", if (fail) { 1 } else { 0 })
         (if (fail) { 1 } else { 0 }, actual, renderTeacherStudentValidationTranscript(transcript))
     }
 }
@@ -86,7 +97,7 @@ private class RrContext {
     public let executor = RrExecutor()
     public init() {
         root = "/tmp/teacher-rule-semantic-${DateTime.now().toUnixTimeStamp().toNanoseconds()}"
-        for (path in ["drafts", "source/sources", "protected"]) { Directory.create(Path("${root}/${path}"), recursive: true) }
+        for (path in ["drafts", "final", "source/sources", "protected"]) { Directory.create(Path("${root}/${path}"), recursive: true) }
         teacherCopyTree("fixtures/failure_assets_e2e/base-context", "${root}/base")
         base = loadTeacherContextBaseStateV2(root, "${root}/base")
         failure = parseTeacherCompletionFailureInput(teacherReadUtf8File("fixtures/completion_failure_assets/completion-failure-v1-utf8.json").trimAscii())
@@ -120,6 +131,29 @@ private class RrContext {
     public func draft(): TeacherRuleSemanticDraft {
         let raw = teacherReadUtf8File("${root}/drafts/semantic-rule-draft/draft.json").trimAscii()
         readTeacherRuleSemanticDraft(root, "${root}/drafts/semantic-rule-draft", "${root}/base", "sha256:${teacherStableHash(raw)}")
+    }
+    public func witnesses(): Array<TeacherRulePreservationWitness> {
+        let text = draft().proposal.content
+        [TeacherRulePreservationWitness("LC01", "retained", 0, text.toRuneArray().size, text),
+         TeacherRulePreservationWitness("NC01", "retained", 0, text.toRuneArray().size, text)]
+    }
+    public func reviewRows(rows: Array<TeacherRulePreservationWitness>): String {
+        writeTeacherRulePreservationReview(root, "${root}/drafts/semantic-rule-draft", "${root}/base", draft().draftHash,
+            rows, "synthetic-reviewer", "2026-11-04T00:00:00Z", "${root}/preservation-review.json")
+    }
+    public func review(): String { reviewRows(witnesses()) }
+    public func finalize(reviewHash: String): TeacherContextCandidateSetV2 {
+        finalizeTeacherRuleSemanticDraft(root, "${root}/drafts/semantic-rule-draft", "${root}/base", draft().draftHash,
+            "${root}/preservation-review.json", reviewHash, "${root}/source", "${root}/protected", "${root}/final")
+    }
+    public func sibling(): String {
+        Directory.create(Path("${root}/siblings"))
+        _ = buildTeacherFailureAssets(TeacherFailureAssetBuildRequestV2(failure, classification, classification,
+            "Preserve distinct checked control data", RrSiblingGenerator(), rrFixtures(), [], executor,
+            TeacherFailureKnowledgeRequest("unused", "", "", "{}", "", []), FrozenTeacherFailureKnowledgeAdapter(),
+            closure, base, "sibling-rule-delta", "sibling-rule", "sibling-contract", "unused-skill",
+            "add", "", "add", "", root, "${root}/siblings"))
+        "${root}/siblings/sibling-rule-delta"
     }
     public func cleanup(): Unit { try { remove(Path(root), recursive: true) } catch (_: Exception) {} }
 }
@@ -287,5 +321,158 @@ private class RrContext {
             File.writeTo(Path(path), [UInt8(0xff)])
             @Expect(rrDiagnostic({ => _ = readTeacherRuleSemanticDraft(ctx.root, "${ctx.root}/drafts/semantic-rule-draft", "${ctx.root}/base", "sha256:${teacherStableHash(raw)}") }), "invalid_response_encoding")
         } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp13MissingWitnessDoesNotPublishReview(): Unit {
+        let ctx = RrContext()
+        try {
+            _ = ctx.build()
+            @Expect(rrDiagnostic({ => _ = ctx.reviewRows([ctx.witnesses()[0]]) }), "rule_preservation_coverage_mismatch")
+            @Expect(rrDiagnostic({ => _ = ctx.reviewRows([]) }), "rule_preservation_review_invalid")
+            @Expect(exists(Path("${ctx.root}/preservation-review.json")), false)
+            @Expect(exists(Path("${ctx.root}/final/semantic-rule-draft")), false)
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp13QuoteStatusAndRuneOverflowReject(): Unit {
+        let ctx = RrContext()
+        try {
+            _ = ctx.build(); let text = ctx.draft().proposal.content
+            let good = ctx.witnesses()[1]
+            for ((row, diagnostic) in [
+                (TeacherRulePreservationWitness("LC01", "removed", 0, text.toRuneArray().size, text), "rule_preservation_review_invalid"),
+                (TeacherRulePreservationWitness("LC01", "retained", -1, 1, "x"), "rule_preservation_review_invalid"),
+                (TeacherRulePreservationWitness("LC01", "retained", 0, 1, "wrong"), "rule_preservation_quote_mismatch"),
+                (TeacherRulePreservationWitness("LC01", "retained", 9223372036854775807, 1, "x"), "rule_preservation_quote_mismatch"),
+                (TeacherRulePreservationWitness("LC01", "retained", 1, 9223372036854775807, "x"), "rule_preservation_quote_mismatch")]) {
+                @Expect(rrDiagnostic({ => _ = ctx.reviewRows([row, good]) }), diagnostic)
+            }
+            let raw = ctx.review()
+            let review = parseTeacherRulePreservationReview(raw)
+            @Expect(review.obligations[0].evidenceQuote.contains("中文🙂"), true)
+            @Expect(review.obligations[0].runeCount, text.toRuneArray().size)
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp13AllReviewHashBindingsAreChecked(): Unit {
+        let ctx = RrContext()
+        try {
+            _ = ctx.build(); let raw = ctx.review(); let actual = parseTeacherRulePreservationReview(raw)
+            let object = JsonValue.fromStr(raw).asObject()
+            for (key in ["draftHash", "proposalHash", "newContentHash", "bodyHash", "contractHash", "fixtureEvidenceHash", "executionEvidenceHash", "modelViewHash"]) {
+                let old = object.get(key).getOrThrow().asString().getValue()
+                let changed = raw.replace("\"${key}\":\"${old}\"", "\"${key}\":\"${rrHash(r'e')}\"")
+                let parsed = parseTeacherRulePreservationReview(changed)
+                @Expect(rrDiagnostic({ => validateTeacherRulePreservationReview(parsed, ctx.contract, ctx.draft().proposal.content,
+                    actual.newContentHash, actual.fixtureEvidenceHash, actual.executionEvidenceHash, actual.modelViewHash,
+                    draftHash: actual.draftHash) }), "rule_preservation_review_mismatch")
+            }
+            @Expect(ctx.draft().draftHash, actual.draftHash)
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp14FinalizeHasNoProviderCallsAndApprovalIsSeparate(): Unit {
+        let ctx = RrContext()
+        try {
+            _ = ctx.build(); let raw = ctx.review(); let calls = (ctx.generator.calls, ctx.executor.calls)
+            let candidate = ctx.finalize("sha256:${teacherStableHash(raw)}")
+            @Expect(ctx.generator.calls, calls[0]); @Expect(ctx.executor.calls, calls[1])
+            @Expect(candidate.rules.count, ctx.base.rulesCount)
+            let path = "${ctx.root}/final/semantic-rule-draft"
+            let operation = parseTeacherContextAssetOperation(teacherReadUtf8File("${path}/rules/${ctx.contract.assetId}/operation.json").trimAscii())
+            @Expect(operation.preservationPolicy, "reviewed-rule-semantic-v1")
+            @Expect(operation.preservationReviewHash, "sha256:${teacherStableHash(raw)}")
+            @Expect(exists(Path("${path}/approval.json")), false)
+            _ = approveTeacherContextCandidateSetV2(ctx.root, path, "${ctx.root}/source", "${ctx.root}/protected", "${ctx.root}/base",
+                "approve", "reviewer", "review", "2026-11-04T00:00:00Z")
+            @Expect(ctx.generator.calls, calls[0]); @Expect(ctx.executor.calls, calls[1])
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp14ConflictsAndSourceDriftNeverOverwrite(): Unit {
+        let ctx = RrContext()
+        try {
+            _ = ctx.build(); let raw = ctx.review(); let hash = "sha256:${teacherStableHash(raw)}"
+            @Expect(rrDiagnostic({ => _ = ctx.review() }), "rule_preservation_output_exists")
+            @Expect(teacherReadUtf8File("${ctx.root}/preservation-review.json"), raw + "\n")
+            _ = ctx.finalize(hash)
+            @Expect(rrDiagnostic({ => _ = ctx.finalize(hash) }), "rule_preservation_output_exists")
+            _ = teacherAtomicWrite("${ctx.root}/source/sources/failure.json", "drift\n")
+            @Expect(rrDiagnostic({ => _ = ctx.finalize(hash) }) != "accepted", true)
+            @Expect(teacherReadUtf8File("${ctx.root}/preservation-review.json"), raw + "\n")
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp15ProofMissingAndTamperReject(): Unit {
+        let ctx = RrContext()
+        try {
+            _ = ctx.build(); let raw = ctx.review(); _ = ctx.finalize("sha256:${teacherStableHash(raw)}")
+            let path = "${ctx.root}/final/semantic-rule-draft"
+            let proof = "${path}/rules/${ctx.contract.assetId}/preservation-review.json"
+            let before = teacherReadUtf8File(proof)
+            _ = teacherAtomicWrite(proof, before.replace("synthetic-reviewer", "changed-reviewer"))
+            @Expect(rrDiagnostic({ => _ = parseTeacherContextCandidateSetDirectoryV2(ctx.root, path, baseContextRoot: "${ctx.root}/base") }) != "accepted", true)
+            _ = teacherAtomicWrite(proof, before)
+            remove(Path(proof))
+            @Expect(rrDiagnostic({ => _ = approveTeacherContextCandidateSetV2(ctx.root, path, "${ctx.root}/source", "${ctx.root}/protected",
+                "${ctx.root}/base", "approve", "reviewer", "review", "2026-11-04T00:00:00Z") }) != "accepted", true)
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp15RevalidationRetainsProofAndRejectsNewExecution(): Unit {
+        let ctx = RrContext()
+        try {
+            _ = ctx.build(); let raw = ctx.review(); _ = ctx.finalize("sha256:${teacherStableHash(raw)}")
+            Directory.create(Path("${ctx.root}/revalidated"))
+            let result = revalidateTeacherContextCandidateSetV2(TeacherContextCandidateCombineRequestV2(ctx.root,
+                ["${ctx.root}/final/semantic-rule-draft"], "${ctx.root}/base", ctx.closure, rrFixtures(), ctx.executor,
+                "rule-revalidated", "${ctx.root}/revalidated"))
+            @Expect(result.rules.hash, ctx.draft().modelViewHash)
+            let prefix = "${ctx.root}/revalidated/rule-revalidated/rules/${ctx.contract.assetId}"
+            @Expect(parseTeacherContextAssetOperation(teacherReadUtf8File("${prefix}/operation.json").trimAscii()).preservationPolicy, "reviewed-rule-semantic-v1")
+            @Expect(teacherReadUtf8File("${prefix}/preservation-review.json"), raw + "\n")
+            ctx.executor.changedCompletion = true
+            @Expect(rrDiagnostic({ => _ = revalidateTeacherContextCandidateSetV2(TeacherContextCandidateCombineRequestV2(ctx.root,
+                ["${ctx.root}/final/semantic-rule-draft"], "${ctx.root}/base", ctx.closure, rrFixtures(), ctx.executor,
+                "rule-revalidated-drift", "${ctx.root}/revalidated")) }), "candidate_test_evidence_invalid")
+            @Expect(exists(Path("${ctx.root}/revalidated/rule-revalidated-drift")), false)
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp15CombineRequiresNewReviewForChangedProjection(): Unit {
+        let ctx = RrContext()
+        try {
+            _ = ctx.build(); let raw = ctx.review(); _ = ctx.finalize("sha256:${teacherStableHash(raw)}")
+            Directory.create(Path("${ctx.root}/combined"))
+            @Expect(rrDiagnostic({ => _ = combineTeacherContextCandidateSetsV2(TeacherContextCandidateCombineRequestV2(ctx.root,
+                ["${ctx.root}/final/semantic-rule-draft"], "${ctx.root}/base", ctx.closure, rrFixtures(), ctx.executor,
+                "rule-combined-single", "${ctx.root}/combined")) }), "candidate_combine_invalid")
+            let sibling = ctx.sibling(); let calls = ctx.executor.calls
+            @Expect(rrDiagnostic({ => _ = combineTeacherContextCandidateSetsV2(TeacherContextCandidateCombineRequestV2(ctx.root,
+                ["${ctx.root}/final/semantic-rule-draft", sibling], "${ctx.root}/base", ctx.closure, rrFixtures(), ctx.executor,
+                "rule-combined", "${ctx.root}/combined")) }), "rule_preservation_review_mismatch")
+            @Expect(ctx.executor.calls, calls)
+            @Expect(exists(Path("${ctx.root}/combined/rule-combined")), false)
+            @Expect(teacherReadUtf8File("${ctx.root}/final/semantic-rule-draft/rules/${ctx.contract.assetId}/preservation-review.json"), raw + "\n")
+        } finally { ctx.cleanup() }
+    }
+    @TestCase public func rp16OperationLanesAndSchemasRemainExplicit(): Unit {
+        let rule = TeacherContextAssetOperation("rules", "root-review", "replace", rrHash(r'a'), rrHash(r'b'),
+            preservationPolicy: "reviewed-rule-semantic-v1", preservationContractHash: rrHash(r'c'), preservationReviewHash: rrHash(r'd'))
+        let raw = renderTeacherContextAssetOperation(rule)
+        @Expect(raw.contains("teacher-context-asset-operation-v3"), true)
+        @Expect(renderTeacherContextAssetOperation(parseTeacherContextAssetOperation(raw)), raw)
+        for (bad in [raw.replace("operation-v3", "operation-v2"), raw.replace("\"assetRole\":\"rules\"", "\"assetRole\":\"skills\""),
+            raw.replace("reviewed-rule-semantic-v1", "unknown"), raw.replace(rrHash(r'd'), "")]) {
+            @Expect(rrDiagnostic({ => _ = parseTeacherContextAssetOperation(bad) }), "candidate_operation_invalid")
+        }
+        let skill = TeacherContextAssetOperation("skills", "root-review", "replace", rrHash(r'a'), rrHash(r'b'),
+            preservationPolicy: "reviewed-semantic-v1", preservationContractHash: rrHash(r'c'), preservationReviewHash: rrHash(r'd'))
+        let skillRaw = renderTeacherContextAssetOperation(skill)
+        @Expect(skillRaw.contains("teacher-context-asset-operation-v2"), true)
+        @Expect(rrDiagnostic({ => _ = parseTeacherContextAssetOperation(skillRaw.replace("operation-v2", "operation-v3")) }), "candidate_operation_invalid")
+        @Expect(renderTeacherContextAssetOperation(TeacherContextAssetOperation("rules", "root-review", "replace", rrHash(r'a'), rrHash(r'b'))).contains("operation-v1"), true)
+    }
+    @TestCase public func rp16ReviewEncodingBoundsAndHumanOutput(): Unit {
+        let invalid: Array<Array<UInt8>> = [[0xff], [0x00, 0xff], [0xf0, 0x9f, 0x99]]
+        for (bytes in invalid) { @Expect(rrDiagnostic({ => _ = parseTeacherRulePreservationReviewBytes(bytes) }), "invalid_response_encoding") }
+        @Expect(rrDiagnostic({ => _ = parseTeacherRulePreservationReview("{") }), "malformed_json")
+        @Expect(rrDiagnostic({ => _ = parseTeacherRulePreservationReview(String(Array<Rune>(131073, repeat: r'x'))) }), "rule_preservation_payload_too_large")
+        for (action in ["draft", "review", "finalize"]) {
+            @Expect(renderTeacherRulePreservationOutput(action, rrHash(r'a'), false).contains("\"ok\""), false)
+            @Expect(renderTeacherRulePreservationOutput(action, rrHash(r'a'), true).contains("\"ok\":true"), true)
+        }
     }
 }

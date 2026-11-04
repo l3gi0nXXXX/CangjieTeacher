@@ -158,15 +158,17 @@ public func renderTeacherContextAssetOperation(value: TeacherContextAssetOperati
     }
     if (!value.preservationPolicy.isEmpty() || !value.preservationContractHash.isEmpty() ||
         !value.preservationReviewHash.isEmpty()) {
-        if (value.assetRole != "skills" || value.operation != "replace" ||
-            value.preservationPolicy != "reviewed-semantic-v1" ||
+        let skill = value.assetRole == "skills" && value.preservationPolicy == "reviewed-semantic-v1"
+        let rule = value.assetRole == "rules" && value.preservationPolicy == "reviewed-rule-semantic-v1"
+        if ((!skill && !rule) || value.operation != "replace" ||
             !teacherOperationHash(value.preservationContractHash) || !teacherOperationHash(value.preservationReviewHash)) {
             throw IllegalArgumentException("candidate_operation_invalid")
         }
-        return "{\"schemaVersion\":\"teacher-context-asset-operation-v2\",\"assetRole\":\"skills\"," +
+        let schema = if (rule) { "teacher-context-asset-operation-v3" } else { "teacher-context-asset-operation-v2" }
+        return "{\"schemaVersion\":\"${schema}\",\"assetRole\":\"${value.assetRole}\"," +
             "\"assetId\":\"${value.assetId}\",\"operation\":\"replace\"," +
             "\"expectedOldHash\":\"${value.expectedOldHash}\",\"newHash\":\"${value.newHash}\"," +
-            "\"preservationPolicy\":\"reviewed-semantic-v1\"," +
+            "\"preservationPolicy\":\"${value.preservationPolicy}\"," +
             "\"preservationContractHash\":\"${value.preservationContractHash}\"," +
             "\"preservationReviewHash\":\"${value.preservationReviewHash}\"}"
     }
@@ -179,7 +181,7 @@ public func parseTeacherContextAssetOperation(raw: String): TeacherContextAssetO
     try {
         let object = JsonValue.fromStr(raw).asObject()
         let schema = teacherPreservationString(object, "schemaVersion")
-        let semantic = schema == "teacher-context-asset-operation-v2"
+        let semantic = schema == "teacher-context-asset-operation-v2" || schema == "teacher-context-asset-operation-v3"
         if ((!semantic && schema != "teacher-context-asset-operation-v1") ||
             object.getFields().size != if (semantic) { 9 } else { 6 }) {
             throw IllegalArgumentException("candidate_operation_invalid")
