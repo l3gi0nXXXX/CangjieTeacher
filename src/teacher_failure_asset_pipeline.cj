@@ -58,6 +58,8 @@ public class TeacherFailureAssetBuildRequestV2 {
     public let skillProjectionPolicy: String
     public let skillReplacementPolicy: String
     public let skillPreservationContract: ?TeacherSkillPreservationContract
+    public let ruleReplacementPolicy: String
+    public let rulePreservationContract: ?TeacherRulePreservationContract
     public let allowedRoot: String; public let outputRoot: String
     public init(failure: TeacherCompletionFailureInput,
         firstClassification: TeacherFailureAssetClassification,
@@ -71,7 +73,9 @@ public class TeacherFailureAssetBuildRequestV2 {
         ruleExpectedOldHash: String, skillOperation: String, skillExpectedOldHash: String,
         allowedRoot: String, outputRoot: String, skillProjectionPolicy!: String = "",
         skillReplacementPolicy!: String = "",
-        skillPreservationContract!: ?TeacherSkillPreservationContract = None<TeacherSkillPreservationContract>) {
+        skillPreservationContract!: ?TeacherSkillPreservationContract = None<TeacherSkillPreservationContract>,
+        ruleReplacementPolicy!: String = "",
+        rulePreservationContract!: ?TeacherRulePreservationContract = None<TeacherRulePreservationContract>) {
         this.failure = failure; this.firstClassification = firstClassification
         this.secondClassification = secondClassification; this.gapDescription = gapDescription
         this.generator = generator; this.ruleFixtures = ruleFixtures; this.skillFixtures = skillFixtures
@@ -83,6 +87,7 @@ public class TeacherFailureAssetBuildRequestV2 {
         this.skillExpectedOldHash = skillExpectedOldHash; this.allowedRoot = allowedRoot
         this.outputRoot = outputRoot
         this.skillReplacementPolicy = skillReplacementPolicy; this.skillPreservationContract = skillPreservationContract
+        this.ruleReplacementPolicy = ruleReplacementPolicy; this.rulePreservationContract = rulePreservationContract
         this.skillProjectionPolicy = resolveTeacherSkillProjectionPolicy(base.skillProjectionPolicy, skillProjectionPolicy)
     }
 }
@@ -232,6 +237,18 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
     if (classification.skillEligible) {
         validateTeacherPipelineFixtureCoverage("skills", request.skillFixtures)
     }
+    if (!request.ruleReplacementPolicy.isEmpty() || request.rulePreservationContract.isSome()) {
+        if (request.ruleReplacementPolicy != "reviewed-rule-semantic-v1" || request.ruleOperation != "replace" ||
+            !classification.rulesEligible || classification.skillEligible || classification.knowledgeEligible ||
+            !request.skillReplacementPolicy.isEmpty() || request.skillPreservationContract.isSome()) {
+            throw IllegalArgumentException("rule_preservation_policy_invalid")
+        }
+        let contract = match (request.rulePreservationContract) { case Some(item) => item
+            case None => throw IllegalArgumentException("rule_preservation_contract_invalid") }
+        validateTeacherRulePreservationContract(contract, buildTeacherFailureAssetReplaceBaseline("rules",
+            request.ruleId, request.ruleExpectedOldHash, request.base.rulesAssets), request.base.compositeHash,
+            request.ruleFixtures.map({fixture => fixture.fixtureId}))
+    }
     if (!request.skillReplacementPolicy.isEmpty() || request.skillPreservationContract.isSome()) {
         if (request.skillReplacementPolicy != "reviewed-semantic-v1" || request.skillOperation != "replace" ||
             !classification.skillEligible || classification.rulesEligible || classification.knowledgeEligible) {
@@ -249,7 +266,8 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         ruleOperation: request.ruleOperation,
         ruleExpectedOldHash: request.ruleExpectedOldHash, skillId: request.skillId,
         skillOperation: request.skillOperation, skillExpectedOldHash: request.skillExpectedOldHash,
-        skillReplacementPolicy: request.skillReplacementPolicy, skillPreservationContract: request.skillPreservationContract)
+        skillReplacementPolicy: request.skillReplacementPolicy, skillPreservationContract: request.skillPreservationContract,
+        ruleReplacementPolicy: request.ruleReplacementPolicy, rulePreservationContract: request.rulePreservationContract)
     if (classifyTeacherAssetOutputKind(classification) == "none") {
         return TeacherFailureAssetsBuildResult(classification, proposals)
     }
@@ -389,6 +407,16 @@ public func buildTeacherFailureAssets(request: TeacherFailureAssetBuildRequestV2
         sourceClosure, rules, skills, knowledge, if (knowledge.eligible) {
             parseTeacherFrozenKnowledgeReference(request.knowledgeRequest.frozenReference).knowledgeVersion
         } else { request.base.knowledgeVersion }, skillProjectionPolicy: request.skillProjectionPolicy)
+    if (request.ruleReplacementPolicy == "reviewed-rule-semantic-v1") {
+        let generation = TeacherFailureAssetGenerationRequest(classification.failureEvidenceHash,
+            classification.classificationEvidenceHash, "rules", request.gapDescription, operation: "replace",
+            baseline: Some(buildTeacherFailureAssetReplaceBaseline("rules", request.ruleId,
+                request.ruleExpectedOldHash, request.base.rulesAssets)), preservationPolicy: request.ruleReplacementPolicy,
+            rulePreservationContract: request.rulePreservationContract)
+        _ = writeTeacherRuleSemanticDraft(generation, teacherPipelineProposal(proposals, "rules"), candidate,
+            request.allowedRoot, request.outputRoot, request.base)
+        return TeacherFailureAssetsBuildResult(classification, proposals)
+    }
     if (request.skillReplacementPolicy == "reviewed-semantic-v1") {
         let generation = TeacherFailureAssetGenerationRequest(classification.failureEvidenceHash,
             classification.classificationEvidenceHash, "skill", request.gapDescription, operation: "replace",
