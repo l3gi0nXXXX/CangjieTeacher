@@ -2,8 +2,8 @@ package cangjie_teacher
 
 import std.collection.*
 import std.env.getVariables
+import std.env.getTempDirectory
 import std.fs.*
-import std.io.StringReader
 import std.process.*
 import std.time.*
 
@@ -24,6 +24,15 @@ public class TeacherCommandSpec {
 
 public interface TeacherCommandExecutor { func execute(spec: TeacherCommandSpec): TeacherProcessResult }
 
+private func teacherReadCapturedProcessOutput(path: Path): String {
+    let bytes = try { File.readFrom(path) } catch (_: Exception) {
+        return "process_output_read_failed"
+    }
+    try { String.fromUtf8(bytes) } catch (_: Exception) {
+        "invalid_response_encoding"
+    }
+}
+
 public class NativeTeacherCommandExecutor <: TeacherCommandExecutor {
     public init() {}
     public func execute(spec: TeacherCommandSpec): TeacherProcessResult {
@@ -35,22 +44,44 @@ public class NativeTeacherCommandExecutor <: TeacherCommandExecutor {
         } else {
             Some(acquireTeacherTransportLease(spec.transportLeasePath))
         }
+        var captureRoot: ?Path = None<Path>
         try {
-            let process = launch(spec.executable, spec.args, stdOut: ProcessRedirect.Pipe,
-                stdErr: ProcessRedirect.Pipe, workingDirectory: Some(Path(spec.cwd)), environment: Some(environment))
-            let stdout = spawn { try { StringReader(process.stdOutPipe).readToEnd() } catch (_: Exception) { "invalid_response_encoding" } }
-            let stderr = spawn { try { StringReader(process.stdErrPipe).readToEnd() } catch (_: Exception) { "invalid_response_encoding" } }
+            let root = Directory.createTemp(getTempDirectory())
+            captureRoot = Some(root)
+            let stdoutPath = root.join("stdout")
+            let stderrPath = root.join("stderr")
+            // File capture avoids pipe-reader I/O races and drains neither stream on a worker.
+            let stdoutFile = File.create(stdoutPath)
             try {
-                let code = process.wait(timeout: Some(Duration.millisecond * spec.timeoutMillis))
-                TeacherProcessResult(code, stdout.get() + stderr.get())
-            } catch (_: TimeoutException) {
-                try { process.terminate(force: true) } catch (_: Exception) {}
-                try { _ = stdout.get(); _ = stderr.get() } catch (_: Exception) {}
-                TeacherProcessResult(124, "timeout", timedOut: true)
+                let stderrFile = File.create(stderrPath)
+                try {
+                    let process = launch(spec.executable, spec.args,
+                        stdOut: ProcessRedirect.FromFile(stdoutFile),
+                        stdErr: ProcessRedirect.FromFile(stderrFile),
+                        workingDirectory: Some(Path(spec.cwd)), environment: Some(environment))
+                    try {
+                        let code = process.wait(timeout: Some(Duration.millisecond * spec.timeoutMillis))
+                        TeacherProcessResult(code, teacherReadCapturedProcessOutput(stdoutPath) +
+                            teacherReadCapturedProcessOutput(stderrPath))
+                    } catch (_: TimeoutException) {
+                        try { process.terminate(force: true) } catch (_: Exception) {}
+                        try { _ = process.wait() } catch (_: Exception) {}
+                        TeacherProcessResult(124, "timeout", timedOut: true)
+                    }
+                } finally {
+                    stderrFile.close()
+                }
+            } finally {
+                stdoutFile.close()
             }
         } catch (_: Exception) {
             TeacherProcessResult(127, "process_launch_failed")
         } finally {
+            match (captureRoot) {
+                case Some(path) =>
+                    try { remove(path, recursive: true) } catch (_: Exception) {}
+                case None => ()
+            }
             match (lease) {
                 case Some(value) => releaseTeacherTransportLease(value)
                 case None => ()
